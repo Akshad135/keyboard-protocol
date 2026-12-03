@@ -11,6 +11,7 @@ import {
   LOGITECH_SHORT_REPORT_ID,
   LOGITECH_VENDOR_ID,
   decodeLogitechBattery,
+  decodeLogitechBatteryVoltage,
   decodeLogitechBrightness,
   decodeLogitechBrightnessInfo,
   decodeLogitechDeviceInformation,
@@ -322,10 +323,15 @@ export class LogitechKeyboardHidClient {
 
   private async readBattery(): Promise<LogitechBattery | null> {
     const index = await this.getFeature(LOGITECH_FEATURE.unifiedBattery);
-    if (!index) return null;
-    const capabilities = await this.request(index, 0x00, [0x00, 0x00, 0x00]);
-    const info = await this.request(index, 0x01, [0x00, 0x00, 0x00]);
-    return decodeLogitechBattery(info, ((capabilities[1] ?? 0) & 0x02) !== 0);
+    if (index) {
+      const capabilities = await this.request(index, 0x00, [0x00, 0x00, 0x00]);
+      const info = await this.request(index, 0x01, [0x00, 0x00, 0x00]);
+      return decodeLogitechBattery(info, ((capabilities[1] ?? 0) & 0x02) !== 0);
+    }
+    // Older boards (G915 and siblings) expose only the voltage feature.
+    const voltageIndex = await this.getFeature(LOGITECH_FEATURE.batteryVoltage);
+    if (!voltageIndex) return null;
+    return decodeLogitechBatteryVoltage(await this.request(voltageIndex, 0x00, [0x00, 0x00, 0x00]));
   }
 
   private async readPollingRate(): Promise<{ hz: number | null; supported: number[] }> {

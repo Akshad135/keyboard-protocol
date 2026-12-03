@@ -34,6 +34,7 @@ class FakeLogitechKeyboard {
   brightnessMax = 1000;
   supportsLegacyLighting = true;
   supportsPerKeyLighting = true;
+  batteryVoltageMv: number | null = null;
   legacyReadback = true;
   legacyReadbackMatches = true;
   legacyParams = new Array(10).fill(0);
@@ -65,7 +66,9 @@ class FakeLogitechKeyboard {
   private reply(featureIndex: number, functionId: number, params: number[]): DataView {
     if (featureIndex === 0 && functionId === 0) {
       const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
-      const index = new Map([[0x0003, 1], [0x1004, 2], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, 8]]).get(featureId)
+      const unifiedBattery = this.batteryVoltageMv === null ? 2 : 0;
+      const voltageBattery = this.batteryVoltageMv === null ? 0 : 2;
+      const index = new Map([[0x0003, 1], [0x1004, unifiedBattery], [0x1001, voltageBattery], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, 8]]).get(featureId)
         ?? (this.supportsPerKeyLighting && featureId === 0x8081 ? 6 : this.supportsLegacyLighting && featureId === 0x8070 ? 9 : 0);
       return response(0x00, 0, [index, 0x00, 0x01], this.deviceIndex);
     }
@@ -82,7 +85,12 @@ class FakeLogitechKeyboard {
       }
     }
     if (featureIndex === 2) {
-      if (functionId === 0) return response(2, 0, [0x0f, 0x03], this.deviceIndex);
+      if (functionId === 0) {
+        if (this.batteryVoltageMv !== null) {
+          return response(2, 0, [(this.batteryVoltageMv >> 8) & 0xff, this.batteryVoltageMv & 0xff, 0x00], this.deviceIndex);
+        }
+        return response(2, 0, [0x0f, 0x03], this.deviceIndex);
+      }
       if (functionId === 1) return response(2, 1, [78, 4, 1], this.deviceIndex);
     }
     if (featureIndex === 3) {
@@ -409,9 +417,34 @@ test("a receiver is probed for a paired keyboard and reports its model", async (
   await client.close();
 });
 
+test("0x1001 battery voltage is used when unifiedBattery is absent", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.batteryVoltageMv = 4117;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const status = await client.readStatus();
+  assert.equal(status.logitech?.battery?.voltageMv, 4117);
+  assert.equal(status.logitech?.battery?.percent, 94);
+  assert.equal(status.logitech?.battery?.status, "discharging");
+  await client.close();
+});
+
 test("a Logitech mouse product id is rejected", () => {
   const device = { ...new FakeLogitechKeyboard(), productId: 0xc094 };
   assert.equal(LogitechKeyboardHidClient.isSupported(device as unknown as HIDDevice), false);
+});
+
+test("a G915 receiver slot resolves to the catalogued G915 model ids", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc541;
+  device.productName = "USB Receiver";
+  device.deviceIndex = 1;
+  device.modelIds = [0xb354, 0x407c, 0xc33e];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const status = await client.readStatus();
+  assert.equal(status.name, "G915");
+  assert.equal(status.logitech?.productId, 0xb354);
+  assert.deepEqual(status.logitech?.modelIds, [0xb354, 0x407c, 0xc33e]);
+  await client.close();
 });
 
 test("the first setter initializes the receiver slot without taking ownership of the physical handle", async () => {

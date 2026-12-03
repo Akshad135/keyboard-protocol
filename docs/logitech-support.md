@@ -49,9 +49,22 @@ Coverage ledger for the Logitech HID++ 2.0 keyboard driver.
   verified profile-format layout. It does not authenticate a safe edit of
   G HUB's analog profile-header bytes.
 
-No Logitech keyboard has been exercised through this package. Tests use a fake
-HID++ endpoint that answers the documented frames; they prove framing, feature
-resolution and read-back flow, not firmware behavior on a specific model.
+No Logitech keyboard has had a write path exercised through this package. Tests
+use a fake HID++ endpoint that answers the documented frames; they prove
+framing, feature resolution and read-back flow, not firmware behavior on a
+specific model.
+
+### G915 (B354407CC33E) read-only validation
+
+A G915 paired with a C541 LIGHTSPEED receiver answered on slot 1 (firmware
+77.02). Through this package on Linux, identity, brightness (`0x8040`, 0-100),
+`0x8081` zone presence (123 zones), `0x8071` clusters (2) and `0x1B04` controls
+(2) all read successfully. The board has no `0x1004`; its `0x1001` battery
+voltage (4117 mV, discharging) maps to 94% on the voltage curve above. The board does not advertise `0x1004`
+unifiedBattery, `0x8061` extended report rate, `0x1B08` analog keys or `0x8070`
+legacy zones; it advertises `0x8060` report rate, which this driver does not
+implement. No write path was exercised, so the catalog entries stay
+`verified: false`.
 
 ## Transport
 

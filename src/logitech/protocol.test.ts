@@ -10,6 +10,8 @@ import {
   LOGITECH_SHORT_REPORT_ID,
   LOGITECH_SOFTWARE_ID,
   decodeLogitechBattery,
+  decodeLogitechBatteryVoltage,
+  estimateLogitechBatteryPercent,
   decodeLogitechBrightness,
   decodeLogitechBrightnessInfo,
   decodeLogitechAnalogKeyTagRows,
@@ -159,6 +161,29 @@ test("0x8070 info, zone and zone-local effect replies decode capabilities and BE
   assert.equal(decodeLogitechLegacyLightingInfo(bytes([1, 0, 0, 0])), null);
   assert.equal(decodeLogitechLegacyZoneInfo(bytes([0, 0, 1, 2, 0]), 1), null);
   assert.equal(decodeLogitechLegacyEffectInfo(bytes([1, 1, 0, 1, 0, 0, 0x13, 0x88]), 1, 2), null);
+});
+
+test("0x1001 voltage maps onto the Logitech percentage curve", () => {
+  assert.equal(estimateLogitechBatteryPercent(4200), 100);
+  assert.equal(estimateLogitechBatteryPercent(3500), 0);
+  assert.equal(estimateLogitechBatteryPercent(3989), 80);
+  assert.equal(estimateLogitechBatteryPercent(3600), 3);
+  const charging = decodeLogitechBatteryVoltage(Uint8Array.from([0x10, 0x15, 0x80]));
+  assert.equal(charging?.voltageMv, 4117);
+  assert.equal(charging?.percent, 94);
+  assert.equal(charging?.level, "full");
+  assert.equal(charging?.status, "charging");
+  const discharging = decodeLogitechBatteryVoltage(Uint8Array.from([0x0e, 0x4a, 0x00]));
+  assert.equal(discharging?.status, "discharging");
+  assert.equal(discharging?.percent, 7);
+  assert.equal(decodeLogitechBatteryVoltage(Uint8Array.from([0x00, 0x00, 0x00])), null);
+  // Charge status occupies bits 0-2: 1 is full, 3 is undefined.
+  assert.equal(decodeLogitechBatteryVoltage(Uint8Array.from([0x0e, 0xe3, 0x81]))?.status, "full");
+  assert.equal(decodeLogitechBatteryVoltage(Uint8Array.from([0x0e, 0xe3, 0x83]))?.status, null);
+  // Bit 5 is the firmware's critical marker and wins over the voltage estimate.
+  const critical = decodeLogitechBatteryVoltage(Uint8Array.from([0x0e, 0xe3, 0x20]));
+  assert.equal(critical?.level, "critical");
+  assert.equal(critical?.percent, 50);
 });
 
 test("the keyboard catalog carries no duplicate product ids and marks nothing verified", () => {
