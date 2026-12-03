@@ -24,6 +24,7 @@ import {
   decodeLogitechLegacyZoneInfo,
   decodeLogitechLegacyEffectInfo,
   logitechRgbMode,
+  isLogitechG915XTkl,
   buildLogitechControlRemap,
   decodeLogitechControlInfo,
   decodeLogitechControlReporting,
@@ -43,11 +44,70 @@ import {
   type LogitechLegacyLightingInfo,
   type LogitechLegacyActiveEffect,
   type LogitechRgbMode,
+  type LogitechRgbColor,
+  type LogitechStartupLighting,
+  type LogitechRgbTarget,
+  type LogitechRgbTimers,
   type LogitechRgbZoneInfo,
   type LogitechResponse,
 } from "@openmouse/keyboard-protocol/logitech";
 
 const RESPONSE_TIMEOUT_MS = 900;
+const RGB_TIMER_DISABLED = 0xffff;
+const RGB_SOFTWARE_CLUSTERS = 0x01;
+const RGB_EFFECT_VOLATILE = 0x01;
+const RGB_EFFECT_POWER_SAVE = 0x04;
+const RGB_PROFILE_MANAGEMENT = 0x8101;
+const RGB_BOOT_EFFECT = 1;
+const RGB_HOST_CONTROL = 3;
+const RGB_ACTIVITY_EVENTS = 6;
+const RGB_EDIT_PREVIEW_MS = 5000;
+
+function rgbChannels(color: LogitechRgbColor): number[] {
+  const values = [color.red, color.green, color.blue];
+  if (values.some(value => !Number.isInteger(value) || value < 0 || value > 255)) {
+    throw new RangeError("RGB channels must be whole numbers from 0 to 255.");
+  }
+  return values;
+}
+
+function rgbEffectParameters(id: number, color: LogitechRgbColor, period: number, intensity: number): number[] {
+  const values = new Array<number>(10).fill(0);
+  if (id === 1 || id === 0x0a || id === 0x17) values.splice(0, 3, ...rgbChannels(color));
+  if (id === 1) {
+    values.splice(0, 3, ...values.slice(0, 3).map(channel => Math.round(channel * intensity / 100)));
+    values[3] = 2;
+  }
+  if (id === 0x0a) {
+    values[3] = period >> 8;
+    values[4] = period & 255;
+    values[6] = intensity;
+  }
+  if (id === 3) {
+    values[5] = period >> 8;
+    values[6] = period & 255;
+    values[7] = intensity;
+  }
+  if (id === 4) {
+    values[6] = period & 255;
+    values[7] = 1;
+    values[8] = intensity;
+    values[9] = period >> 8;
+  }
+  if (id === 0x15 || id === 0x16) {
+    values[1] = 255;
+    values[6] = period >> 8;
+    values[7] = period & 255;
+    values[8] = intensity;
+    if (id === 0x16) values[9] = 1;
+  }
+  if (id === 0x17) {
+    values[3] = 255;
+    values[6] = period >> 8;
+    values[7] = period & 255;
+  }
+  return values;
+}
 
 interface PendingRequest {
   reportId: number;
@@ -57,6 +117,28 @@ interface PendingRequest {
   resolve: (response: LogitechResponse) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+interface RgbHostSession {
+  index: number;
+  profileIndex: number;
+  previousControl: number;
+  previousEvents: number;
+  previousOnboard: boolean;
+  releasePending: boolean;
+  timers: LogitechRgbTimers;
+  dimmed: boolean;
+  replayPending: boolean;
+  idleSince: number | null;
+  idleBrightness: number | null;
+  offTimer: ReturnType<typeof setTimeout> | null;
+  previewTimer: ReturnType<typeof setTimeout> | null;
+  idleDuringPreview: boolean;
+  activeEffects: Map<number, number[]>;
+  idleEffects: Map<number, number[]>;
+  keyColors: Map<number, LogitechRgbColor>;
+  keyBaseline: number[] | null;
+  keyIndex: number | null;
 }
 
 /** A receiver endpoint resolved by a shared HID++ transport. */
@@ -82,6 +164,7 @@ export class LogitechKeyboardHidClient {
   private receiver = false;
   private indexResolved = false;
   private session = 0;
+  private rgbHost: RgbHostSession | null = null;
 
   constructor(device: HIDDevice, private readonly endpoint?: LogitechKeyboardReceiverEndpoint) {
     this.device = device;
@@ -104,13 +187,18 @@ export class LogitechKeyboardHidClient {
   }
 
   private readonly onInputReport = (event: HIDInputReportEvent): void => {
-    const pending = this.pending;
-    if (!pending) return;
     if (event.reportId !== LOGITECH_SHORT_REPORT_ID && event.reportId !== LOGITECH_LONG_REPORT_ID) return;
     const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
     const response = decodeLogitechResponse(event.reportId, data);
     if (!response) return;
     if (response.deviceIndex !== this.deviceIndex) return;
+    if (response.softwareId === 0 && response.functionId === 1 && response.featureIndex === this.rgbHost?.index) {
+      const activity = response.params[0];
+      if (activity === 0 || activity === 1) this.onRgbActivity(activity === 1);
+      return;
+    }
+    const pending = this.pending;
+    if (!pending) return;
     const isError = response.featureIndex === 0xff;
     if (isError) {
       if (response.requestFeatureIndex !== pending.featureIndex) return;
@@ -189,13 +277,15 @@ export class LogitechKeyboardHidClient {
 
   async close(): Promise<void> {
     this.session += 1;
-    if (this.endpoint) this.featureIndexes.clear();
     const pending = this.pending;
     this.pending = null;
     if (pending) {
       clearTimeout(pending.timer);
       pending.reject(new Error("Logitech keyboard disconnected."));
     }
+    if (this.rgbHost) await this.serialized(() => this.releaseRgbHost()).catch(() => undefined);
+    // After the lighting release, which still needs the resolved indexes.
+    if (this.endpoint) this.featureIndexes.clear();
     if (this.listening) this.device.removeEventListener("inputreport", this.onInputReport);
     this.listening = false;
     if (this.endpoint) await this.endpoint.close?.();
@@ -557,19 +647,28 @@ export class LogitechKeyboardHidClient {
     return this.setLegacyZoneEffect(zoneIndex, 1, [red, green, blue, 0, 0, 0, 0, 0, 0, 0]);
   }
 
-  private async readRgbEffects(): Promise<LogitechRgbZoneInfo[]> {
-    const index = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
+  // The G915 X can answer a short request with a long response. Try both
+  // report types so capability reads survive a missing or slow HID interface.
+  private async readRgbRegister(index: number, fn: number, params: readonly number[], bytes: number, matches = (_reply: Uint8Array) => true): Promise<Uint8Array> {
+    const read = async (long: boolean): Promise<Uint8Array> => {
+      const reply = await this.requestMode(index, fn, params, long);
+      if (reply.length < bytes || !matches(reply)) throw new Error("The keyboard returned an unexpected LIGHTSYNC response.");
+      return reply;
+    };
+    return read(false).catch(() => read(true));
+  }
+
+  private async readRgbEffects(index: number, info: Uint8Array | null): Promise<LogitechRgbZoneInfo[]> {
     if (!index) return [];
-    const info = await this.requestMode(index, 0x00, [0xff, 0xff, 0x00], false).catch(() => null);
     const clusterCount = info?.[2] ?? 0;
     const zones: LogitechRgbZoneInfo[] = [];
     for (let cluster = 0; cluster < clusterCount; cluster += 1) {
-      const clusterInfo = await this.requestMode(index, 0x00, [cluster, 0xff, 0x00], false).catch(() => null);
+      const clusterInfo = await this.readRgbRegister(index, 0, [cluster, 0xff, 0], 5, reply => reply[0] === cluster).catch(() => null);
       if (!clusterInfo) continue;
       const location = ((clusterInfo[2] ?? 0) << 8) | (clusterInfo[3] ?? 0);
       const effects = [];
       for (let effect = 0; effect < (clusterInfo[4] ?? 0); effect += 1) {
-        const effectInfo = await this.requestMode(index, 0x00, [cluster, effect, 0x00], false).catch(() => null);
+        const effectInfo = await this.readRgbRegister(index, 0, [cluster, effect, 0], 8, reply => reply[0] === cluster && reply[1] === effect).catch(() => null);
         if (!effectInfo) continue;
         effects.push({
           index: effect,
@@ -582,53 +681,328 @@ export class LogitechKeyboardHidClient {
     return zones;
   }
 
-  /** Apply one 0x8071 effect to every cluster that advertises it. */
-  async setRgbEffect(mode: LogitechRgbMode, color?: { red: number; green: number; blue: number }, speed = 5000): Promise<void> {
+  private async setRgbControl(index: number, control: number, events: number): Promise<void> {
+    const confirmed = await this.requestMode(index, 5, [1, control, events], true);
+    if (confirmed[0] !== 1 || confirmed[1] !== control || confirmed[2] !== events) {
+      throw new Error("The keyboard did not confirm software control of its RGB zones.");
+    }
+  }
+
+  private async claimRgbClusters(index: number): Promise<boolean> {
+    const session = this.session;
+    const productId = this.keyboardProductId ?? this.device.productId;
+    if (!isLogitechG915XTkl(productId)) {
+      const flags = await this.readRgbRegister(index, 5, [0, 0, 0], 3).catch(() => null);
+      if (flags && !(flags[1] & RGB_SOFTWARE_CLUSTERS)) {
+        await this.setRgbControl(index, flags[1] | RGB_SOFTWARE_CLUSTERS, flags[2]).catch(() => undefined);
+      }
+      return false;
+    }
+    if (this.rgbHost?.releasePending) await this.releaseRgbHost();
+    const current = await this.readRgbRegister(index, 5, [0, 0, 0], 3);
+    if (this.rgbHost && (current[1] & RGB_HOST_CONTROL) === RGB_HOST_CONTROL) return false;
+    if ((current[1] & 2) && !this.rgbHost) throw new Error("Another application controls the keyboard lighting.");
+
+    const profileIndex = await this.getFeature(RGB_PROFILE_MANAGEMENT);
+    if (!profileIndex) throw new Error("The keyboard did not report the LIGHTSYNC profile mode.");
+    const profileMode = await this.readRgbRegister(profileIndex, 6, [0, 0, 0], 3);
+    const config = await this.readRgbPowerConfig(index);
+    if (session !== this.session) throw new Error("Logitech keyboard disconnected.");
+    const previous = this.rgbHost;
+    this.clearRgbOffTimer(previous);
+    if (previous?.previewTimer) clearTimeout(previous.previewTimer);
+    this.rgbHost = {
+      index, profileIndex, previousControl: previous?.previousControl ?? current[1],
+      previousEvents: previous?.previousEvents ?? current[2], previousOnboard: previous?.previousOnboard ?? profileMode[0] !== 0,
+      releasePending: false, timers: config.timers,
+      dimmed: false, replayPending: false, idleSince: null, idleBrightness: previous?.idleBrightness ?? null, offTimer: null,
+      previewTimer: null, idleDuringPreview: false, activeEffects: previous?.activeEffects ?? new Map(), keyColors: previous?.keyColors ?? new Map(),
+      idleEffects: previous?.idleEffects ?? new Map(), keyIndex: previous?.keyIndex ?? null, keyBaseline: previous?.keyBaseline ?? null,
+    };
+    try {
+      await this.requestMode(profileIndex, 6, [5, 0, 0], true);
+      const mode = await this.readRgbRegister(profileIndex, 6, [0, 0, 0], 3);
+      if (mode[0] !== 0) throw new Error("The keyboard did not switch out of its onboard lighting profile.");
+      await this.setRgbControl(index, current[1] | RGB_HOST_CONTROL, current[2] | RGB_ACTIVITY_EVENTS);
+      await this.setRgbPower(index, 1);
+      const power = await this.readRgbRegister(index, 8, [0, 0, 0], 2);
+      if (power[1] !== 1) throw new Error("The keyboard did not enter active LIGHTSYNC mode.");
+      if (previous) await this.restoreActiveRgb(this.rgbHost);
+    } catch (error) {
+      await this.releaseRgbHost().catch(() => undefined);
+      throw error;
+    }
+    return true;
+  }
+
+  private async setRgbPower(index: number, power: number): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.requestMode(index, 8, [1, power, 0], true);
+        return;
+      } catch (error) {
+        if (attempt === 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  }
+
+  private async restoreActiveRgb(host: RgbHostSession): Promise<void> {
+    for (const payload of host.activeEffects.values()) await this.requestMode(host.index, 1, payload, true);
+    if (host.keyIndex !== null && host.keyColors.size) {
+      if (host.keyBaseline) await this.requestMode(host.index, 1, host.keyBaseline, true);
+      await this.writeZoneFrame(host.keyIndex, Array.from(host.keyColors, ([zone, color]) => ({ zone, ...color })), false);
+    }
+  }
+
+  private async wakeRgbForEdit(host: RgbHostSession | null): Promise<void> {
+    if (!host) return;
+    if (host.previewTimer) clearTimeout(host.previewTimer);
+    // Taking control can report that the keyboard was already idle. Keep a
+    // freshly applied look visible for a moment before honoring that event.
+    if (host.dimmed) host.idleDuringPreview = true;
+    host.previewTimer = setTimeout(() => {
+      host.previewTimer = null;
+      if (this.rgbHost === host && host.idleDuringPreview) {
+        host.idleDuringPreview = false;
+        this.onRgbActivity(false);
+      }
+    }, RGB_EDIT_PREVIEW_MS);
+    if (!host.dimmed) return;
+    await this.setRgbPower(host.index, 1);
+    host.dimmed = false;
+    host.idleSince = null;
+    this.clearRgbOffTimer(host);
+  }
+
+  private clearRgbOffTimer(host: RgbHostSession | null): void {
+    if (host?.offTimer) {
+      clearTimeout(host.offTimer);
+      host.offTimer = null;
+    }
+  }
+
+  private async releaseRgbHost(): Promise<void> {
+    const host = this.rgbHost;
+    if (!host) return;
+    // Keep the original flags until both writes succeed. A sleeping receiver
+    // slot can interrupt release and become reachable again on the next read.
+    host.releasePending = true;
+    this.clearRgbOffTimer(host);
+    if (host.previewTimer) {
+      clearTimeout(host.previewTimer);
+      host.previewTimer = null;
+    }
+    try {
+      await this.setRgbControl(host.index, host.previousControl, host.previousEvents);
+    } finally {
+      if (host.previousOnboard) await this.requestMode(host.profileIndex, 6, [3, 0, 0], true);
+    }
+    this.rgbHost = null;
+  }
+
+  private onRgbActivity(active: boolean): void {
+    const host = this.rgbHost;
+    if (!host || host.releasePending) return;
+    void this.serialized(async () => {
+      if (this.rgbHost !== host || host.releasePending) return;
+      if (active) host.idleDuringPreview = false;
+      if (!active && host.previewTimer) {
+        host.idleDuringPreview = true;
+        return;
+      }
+      if (active && !host.dimmed) {
+        if (host.replayPending) {
+          await this.restoreActiveRgb(host);
+          host.replayPending = false;
+        }
+        return;
+      }
+      if (!active && (host.dimmed || host.timers.dimAfterSeconds === null)) return;
+      this.clearRgbOffTimer(host);
+      if (!active && !host.keyColors.size) {
+        for (const [zone, effect] of host.activeEffects) {
+          if (host.idleEffects.has(zone)) continue;
+          const fallback = effect.slice();
+          fallback[12] = RGB_EFFECT_VOLATILE | RGB_EFFECT_POWER_SAVE;
+          await this.requestMode(host.index, 1, fallback, true);
+        }
+      }
+      await this.setRgbPower(host.index, active ? 1 : 2);
+      host.dimmed = !active;
+      host.idleSince = active ? null : Date.now();
+      if (active) {
+        host.replayPending = true;
+        await this.restoreActiveRgb(host);
+        host.replayPending = false;
+      }
+      else this.scheduleRgbOff(host);
+    }).catch(() => undefined);
+  }
+
+  private scheduleRgbOff(host: RgbHostSession): void {
+    this.clearRgbOffTimer(host);
+    const seconds = host.timers.offAfterDimSeconds;
+    if (host.idleSince === null || seconds === null) return;
+    const remaining = Math.max(0, host.idleSince + seconds * 1000 - Date.now());
+    const timer = setTimeout(() => {
+      void this.serialized(async () => {
+        if (host.offTimer !== timer) return;
+        host.offTimer = null;
+        if (this.rgbHost === host && !host.releasePending && host.dimmed) await this.setRgbPower(host.index, 3);
+      }).catch(() => undefined);
+    }, remaining);
+    host.offTimer = timer;
+  }
+
+  private async readStartupLighting(index: number, info?: Uint8Array | null): Promise<LogitechStartupLighting | null> {
+    if (!isLogitechG915XTkl(this.keyboardProductId ?? this.device.productId)) return null;
+    if (info && !(info[4] & RGB_BOOT_EFFECT)) return null;
+    const data = await this.readRgbRegister(index, 3, [0, 0, RGB_BOOT_EFFECT], 10);
+    if (data.length < 10 || data[0] !== 0 || data[1] !== 0 || data[2] !== RGB_BOOT_EFFECT || (data[3] !== 1 && data[3] !== 2)) return null;
+    return {
+      enabled: data[3] === 1,
+      primary: { red: data[4], green: data[5], blue: data[6] },
+      secondary: { red: data[7], green: data[8], blue: data[9] },
+    };
+  }
+
+  setStartupLighting(settings: LogitechStartupLighting): Promise<LogitechStartupLighting> {
     return this.serialized(async () => {
+      const colors = [...rgbChannels(settings.primary), ...rgbChannels(settings.secondary)];
+      const index = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
+      const previous = index && await this.readStartupLighting(index);
+      if (!previous) throw new Error("The keyboard did not report two-color startup lighting.");
+      if (previous.enabled === settings.enabled && [...rgbChannels(previous.primary), ...rgbChannels(previous.secondary)].every((value, i) => value === colors[i])) return previous;
+      await this.requestMode(index, 3, [1, 0, RGB_BOOT_EFFECT, settings.enabled ? 1 : 2, ...colors], true);
+      const confirmed = await this.readStartupLighting(index);
+      if (!confirmed || confirmed.enabled !== settings.enabled || [...rgbChannels(confirmed.primary), ...rgbChannels(confirmed.secondary)].some((value, i) => value !== colors[i])) {
+        throw new Error("The keyboard did not confirm both startup colors.");
+      }
+      return confirmed;
+    });
+  }
+
+  private async readRgbPowerConfig(index: number): Promise<{ flags: number; timers: LogitechRgbTimers }> {
+    const reply = await this.readRgbRegister(index, 7, [0, 0, 0], 7);
+    if (reply.length < 7 || reply[0] !== 0) throw new Error("The keyboard did not report RGB inactivity timers.");
+    const fields = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+    const dim = fields.getUint16(3);
+    const off = fields.getUint16(5);
+    return {
+      flags: fields.getUint16(1),
+      timers: {
+        dimAfterSeconds: dim === RGB_TIMER_DISABLED ? null : dim,
+        offAfterDimSeconds: off === RGB_TIMER_DISABLED ? null : off,
+      },
+    };
+  }
+
+  /** Set the firmware's RGB timers and verify their read-back. */
+  setRgbTimers(timers: LogitechRgbTimers): Promise<LogitechRgbTimers> {
+    return this.serialized(async () => {
+      const values = [timers.dimAfterSeconds, timers.offAfterDimSeconds];
+      if (values.some(value => value !== null && (!Number.isInteger(value) || value < 0 || value >= RGB_TIMER_DISABLED))) {
+        throw new RangeError("RGB timers must be whole seconds from 0 to 65534 or disabled.");
+      }
+      const index = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
+      if (!index) throw new Error("This keyboard does not advertise an RGB effect engine.");
+      let confirmed = await this.readRgbPowerConfig(index);
+      if (confirmed.timers.dimAfterSeconds !== timers.dimAfterSeconds || confirmed.timers.offAfterDimSeconds !== timers.offAfterDimSeconds) {
+        const dim = timers.dimAfterSeconds ?? RGB_TIMER_DISABLED;
+        const off = timers.offAfterDimSeconds ?? RGB_TIMER_DISABLED;
+        const { flags } = confirmed;
+        await this.requestMode(index, 0x07, [1, flags >> 8, flags & 0xff, dim >> 8, dim & 0xff, off >> 8, off & 0xff], true);
+        confirmed = await this.readRgbPowerConfig(index);
+      }
+      if (confirmed.timers.dimAfterSeconds !== timers.dimAfterSeconds || confirmed.timers.offAfterDimSeconds !== timers.offAfterDimSeconds) {
+        throw new Error("The keyboard did not confirm the RGB inactivity timers.");
+      }
+      if (this.rgbHost) {
+        this.rgbHost.timers = confirmed.timers;
+        this.scheduleRgbOff(this.rgbHost);
+      }
+      return confirmed.timers;
+    });
+  }
+
+  /** Apply one 0x8071 effect to every cluster that advertises it. */
+  async setRgbEffect(
+    mode: LogitechRgbMode,
+    color?: { red: number; green: number; blue: number },
+    periodMs?: number,
+    options: { cluster?: number; target?: LogitechRgbTarget; intensity?: number } = {},
+  ): Promise<void> {
+    return this.serialized(async () => {
+      const session = this.session;
       const index = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
       if (!index) throw new Error("This Logitech keyboard does not expose 0x8071 RGB effects.");
-      const zones = await this.readRgbEffects();
-      if (!zones.length) throw new Error("The Logitech keyboard reported no RGB clusters.");
-      for (const value of [color?.red ?? 0, color?.green ?? 0, color?.blue ?? 0]) {
-        if (!Number.isInteger(value) || value < 0 || value > 255) throw new RangeError("RGB channels must be whole numbers from 0 to 255.");
+      const info = await this.readRgbRegister(index, 0, [0xff, 0xff, 0], 5);
+      const zones = (await this.readRgbEffects(index, info)).filter(zone => options.cluster === undefined || zone.index === options.cluster);
+      if (!zones.length) throw new Error("The Logitech keyboard did not report the requested RGB cluster.");
+      const intensity = options.intensity ?? 100;
+      if (!Number.isInteger(intensity) || intensity < 0 || intensity > 100) throw new RangeError("RGB brightness must be a whole percent.");
+      if (mode === "Ripple" && intensity !== 0 && intensity !== 100) throw new RangeError("Ripple does not support a separate intensity.");
+      const minPeriod = mode === "Ripple" ? 2 : 1;
+      const maxPeriod = mode === "Ripple" ? 200 : 65535;
+      if (periodMs !== undefined && (!Number.isInteger(periodMs) || periodMs < minPeriod || periodMs > maxPeriod)) {
+        throw new RangeError(`RGB period must be ${minPeriod} to ${maxPeriod} ms.`);
       }
-      await this.requestMode(index, 0x05, [0x01, 0x01, 0x00], false).catch(() => undefined);
-      let applied = 0;
-      for (const zone of zones) {
-        const effect = zone.effects.find((candidate) => logitechRgbMode(candidate.id) === mode);
-        if (!effect) continue;
-        const params = new Array(10).fill(0);
-        if (mode === "Static" || mode === "Breathing single") {
-          params[0] = color?.red ?? 0;
-          params[1] = color?.green ?? 0;
-          params[2] = color?.blue ?? 0;
-        }
-        if (mode === "Static") params[3] = 0x02;
-        if (mode === "Cycling") {
-          params[5] = (speed >> 8) & 0xff;
-          params[6] = speed & 0xff;
-          params[7] = 100;
-        }
-        if (mode === "Wave") {
-          params[6] = (speed >> 8) & 0xff;
-          params[7] = speed & 0xff;
-        }
-        if (mode === "Breathing single") {
-          params[3] = (speed >> 8) & 0xff;
-          params[4] = speed & 0xff;
-          params[6] = 100;
-        }
-        await this.requestMode(index, 0x01, [zone.index, effect.index, ...params, 0x01, 0x00, 0x00, 0x00], true);
-        applied += 1;
+      const rgb = color ?? { red: 0, green: 0, blue: 0 };
+      rgbChannels(rgb);
+      const idle = options.target === "idle";
+      const effectMode = intensity === 0 ? "Off" : mode;
+      const effects = zones.flatMap(zone => {
+        const effect = zone.effects.find(candidate => logitechRgbMode(candidate.id) === effectMode);
+        return effect ? [{ zone, effect }] : [];
+      });
+      if (!effects.length) throw new Error(`No Logitech RGB cluster advertises the ${effectMode} effect.`);
+      if (idle) await this.readRgbPowerConfig(index);
+      const keyMode = idle ? null : this.rgbHost;
+      const previousEffects = keyMode?.keyColors.size ? keyMode.activeEffects : null;
+      if (previousEffects) {
+        // A per-key frame replaces the effect for the logo too. Exit that
+        // mode before applying a new zone effect, preserving the other effects.
+        await this.releaseRgbHost();
+        await new Promise(resolve => setTimeout(resolve, 150));
       }
-      if (!applied) throw new Error(`No Logitech RGB cluster advertises the ${mode} effect.`);
+      if (session !== this.session) throw new Error("Logitech keyboard disconnected.");
+      await this.claimRgbClusters(index);
+      const host = this.rgbHost;
+      if (host && previousEffects) {
+        host.activeEffects = previousEffects;
+        if (keyMode) {
+          host.idleEffects = keyMode.idleEffects;
+          host.idleBrightness = keyMode.idleBrightness;
+          for (const payload of host.idleEffects.values()) await this.requestMode(index, 1, payload, true);
+        }
+        await this.restoreActiveRgb(host);
+      }
+      if (!idle) await this.wakeRgbForEdit(host);
+      const flags = RGB_EFFECT_VOLATILE | (idle ? RGB_EFFECT_POWER_SAVE : 0);
+      for (const { zone, effect } of effects) {
+        const unit = effect.period || 1;
+        const defaultPeriod = effectMode === "Ripple" ? 50
+          : Math.min(Math.floor(65535 / unit), Math.max(1, Math.round(5000 / unit))) * unit;
+        const period = periodMs ?? defaultPeriod;
+        const payload = [zone.index, effect.index, ...rgbEffectParameters(effect.id, rgb, period, intensity), flags, 0, 0, 0];
+        await this.requestMode(index, 1, payload, true);
+        if (idle) host?.idleEffects.set(zone.index, payload);
+        else if (host) {
+          host.activeEffects.set(zone.index, payload);
+          host.keyColors.clear();
+          host.keyBaseline = null;
+        }
+      }
+      if (idle && host) host.idleBrightness = intensity;
     });
   }
 
   private async readLightingZones(): Promise<LogitechLightingState | null> {
-    const index = await this.getFeature(LOGITECH_FEATURE.perKeyLightingV2);
+    const index = await this.getFeature(LOGITECH_FEATURE.perKeyLightingV2).catch(() => 0);
     const legacy = await this.readLegacyZonesRaw().catch(() => null);
-    if (!index && !legacy && !(await this.getFeature(LOGITECH_FEATURE.rgbEffects))) return null;
+    const rgb = await this.getFeature(LOGITECH_FEATURE.rgbEffects).catch(() => 0);
+    if (!index && !legacy && !rgb) return null;
     const zones: number[] = [];
     if (index) {
       for (const page of [0, 1, 2]) {
@@ -640,9 +1014,14 @@ export class LogitechKeyboardHidClient {
         }
       }
     }
+    const info = rgb ? await this.readRgbRegister(rgb, 0, [0xff, 0xff, 0], 5).catch(() => null) : null;
+    const timers = rgb ? await this.readRgbPowerConfig(rgb).then(result => result.timers).catch(() => null) : null;
     return {
       zones,
-      rgbZones: await this.readRgbEffects().catch(() => []),
+      timers,
+      startup: rgb ? await this.readStartupLighting(rgb, info).catch(() => null) : null,
+      idleBrightness: this.rgbHost?.idleBrightness ?? null,
+      rgbZones: rgb && info ? await this.readRgbEffects(rgb, info) : [],
       legacyZones: legacy?.zones ?? [],
       legacyEffectReadback: legacy?.canReadEffect ?? false,
     };
@@ -651,52 +1030,78 @@ export class LogitechKeyboardHidClient {
   /** Paint every present 0x8081 zone with one colour and commit the frame. */
   async setSolidColor(red: number, green: number, blue: number, persist = false): Promise<LogitechLightingState> {
     return this.serialized(async () => {
-      for (const value of [red, green, blue]) {
-        if (!Number.isInteger(value) || value < 0 || value > 255) throw new RangeError("RGB channels must be whole numbers from 0 to 255.");
-      }
+      const color = { red, green, blue };
+      const rgb = rgbChannels(color);
       const index = await this.getFeature(LOGITECH_FEATURE.perKeyLightingV2);
       if (!index) throw new Error("This Logitech keyboard does not expose 0x8081 per-key lighting.");
       const lighting = await this.readLightingZones();
-      if (!lighting?.zones.length) throw new Error("The Logitech keyboard reported no addressable lighting zones.");
-      const effects = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
-      if (effects) await this.requestMode(effects, 0x05, [0x01, 0x01, 0x00], false).catch(() => undefined);
-      for (let offset = 0; offset < lighting.zones.length; offset += 13) {
-        const chunk = lighting.zones.slice(offset, offset + 13);
-        const response = await this.requestMode(index, 0x06, [red, green, blue, ...chunk], true);
-        if ((response[3] ?? -1) !== chunk[0]) throw new Error("The Logitech keyboard did not acknowledge the per-key colour frame.");
+      const zones = lighting?.zones.filter(zone => zone > 0 && zone < 255);
+      if (!lighting || !zones?.length) throw new Error("The Logitech keyboard reported no addressable lighting zones.");
+      const repeat = await this.preparePerKeyLighting(index, lighting);
+      for (let frame = 0; frame < (repeat && !persist ? 2 : 1); frame++) {
+        for (let offset = 0; offset < zones.length; offset += 13) {
+          const chunk = zones.slice(offset, offset + 13);
+          const response = await this.requestMode(index, 6, [...rgb, ...chunk], true);
+          if ((response[3] ?? -1) !== chunk[0]) throw new Error("The Logitech keyboard did not acknowledge the per-key colour frame.");
+        }
+        await this.requestMode(index, 7, [persist ? 1 : 0, 0, 0, 0, 0, 0], true);
       }
-      await this.requestMode(index, 0x07, [persist ? 1 : 0, 0x00, 0x00, 0x00, 0x00, 0x00], true);
+      if (this.rgbHost) this.rgbHost.keyColors = new Map(zones.map(zone => [zone, color]));
       return lighting;
     });
   }
 
+  private async preparePerKeyLighting(index: number, lighting: LogitechLightingState): Promise<boolean> {
+    const effects = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
+    if (!effects) return false;
+    const repeat = await this.claimRgbClusters(effects);
+    const host = this.rgbHost;
+    if (!host) return repeat;
+    await this.wakeRgbForEdit(host);
+    const primary = lighting.rgbZones.find(zone => zone.location === 1);
+    const fixed = primary?.effects.find(effect => effect.id === 1);
+    if (primary && fixed && !host.keyColors.size) {
+      const previous = host.activeEffects.get(primary.index);
+      const payload = previous?.[1] === fixed.index ? previous : [primary.index, fixed.index, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+      await this.requestMode(effects, 1, payload, true);
+      host.keyBaseline = payload;
+    }
+    host.keyIndex = index;
+    return repeat;
+  }
+
+  private async writeZoneFrame(index: number, colors: readonly (LogitechRgbColor & { zone: number })[], persist: boolean): Promise<void> {
+    for (let offset = 0; offset < colors.length; offset += 4) {
+      const frame = new Array<number>(16).fill(0);
+      colors.slice(offset, offset + 4).forEach((color, slot) => frame.splice(slot * 4, 4, color.zone, color.red, color.green, color.blue));
+      await this.requestMode(index, 1, frame, true);
+    }
+    await this.requestMode(index, 7, [persist ? 1 : 0, 0, 0, 0, 0, 0], true);
+  }
+
   /** Stage distinct colours for advertised 0x8081 zones and commit one frame. */
   async setZoneColors(colors: readonly { zone: number; red: number; green: number; blue: number }[], persist = false): Promise<void> {
+    const frame = colors.map(({ zone, red, green, blue }) => ({ zone, red, green, blue }));
     return this.serialized(async () => {
-      if (!colors.length) throw new RangeError("At least one zone colour is required.");
+      if (!frame.length) throw new RangeError("At least one zone colour is required.");
       const index = await this.getFeature(LOGITECH_FEATURE.perKeyLightingV2);
       if (!index) throw new Error("This Logitech keyboard does not expose 0x8081 per-key lighting.");
       const lighting = await this.readLightingZones();
-      const available = new Set(lighting?.zones ?? []);
+      if (!lighting) throw new Error("The Logitech keyboard reported no addressable lighting zones.");
+      const available = new Set(lighting.zones);
       const seen = new Set<number>();
-      for (const color of colors) {
+      for (const color of frame) {
         if (!Number.isInteger(color.zone) || color.zone <= 0 || color.zone >= 255 || !available.has(color.zone)) {
           throw new RangeError(`The Logitech keyboard does not advertise lighting zone ${color.zone}.`);
         }
         if (seen.has(color.zone)) throw new RangeError(`Duplicate lighting zone ${color.zone}.`);
         seen.add(color.zone);
-        for (const value of [color.red, color.green, color.blue]) {
-          if (!Number.isInteger(value) || value < 0 || value > 255) throw new RangeError("RGB channels must be whole numbers from 0 to 255.");
-        }
+        rgbChannels(color);
       }
-      for (let offset = 0; offset < colors.length; offset += 4) {
-        const chunk = colors.slice(offset, offset + 4);
-        const frame = new Array(16).fill(0);
-        chunk.forEach((color, slot) => frame.splice(slot * 4, 4, color.zone, color.red, color.green, color.blue));
-        // fn 1 only acknowledges the setter; its reply carries no zone echo to compare.
-        await this.requestMode(index, 0x01, frame, true);
-      }
-      await this.requestMode(index, 0x07, [persist ? 1 : 0, 0, 0, 0, 0], true);
+      const repeat = await this.preparePerKeyLighting(index, lighting);
+      await this.writeZoneFrame(index, frame, persist);
+      if (repeat && !persist) await this.writeZoneFrame(index, frame, false);
+      if (this.rgbHost) for (const { zone, ...color } of frame) this.rgbHost.keyColors.set(zone, color);
     });
   }
 
@@ -747,10 +1152,12 @@ export class LogitechKeyboardHidClient {
     });
   }
 
-  readStatus(): Promise<KeyboardStatus> {
+  readStatus({ refreshFeatures = false }: { refreshFeatures?: boolean } = {}): Promise<KeyboardStatus> {
     return this.serialized(async () => {
       await this.open();
+      if (refreshFeatures) this.featureIndexes.clear();
       const { device, firmware, serial } = await this.readDeviceInformation();
+      if (this.rgbHost?.releasePending) await this.releaseRgbHost().catch(() => undefined);
       const battery = await this.readBattery().catch(() => null);
       const polling = await this.readPollingRate().catch(() => ({ hz: null, supported: [] }));
       const brightness = await this.readBrightness().catch(() => null);

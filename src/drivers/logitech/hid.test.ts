@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { LogitechKeyboardHidClient } from "./hid.ts";
-import { LOGITECH_LONG_REPORT_ID, LOGITECH_SOFTWARE_ID, LOGITECH_VENDOR_ID } from "@openmouse/keyboard-protocol/logitech";
+import { LOGITECH_LONG_REPORT_ID, LOGITECH_SHORT_REPORT_ID, LOGITECH_SOFTWARE_ID, LOGITECH_VENDOR_ID } from "@openmouse/keyboard-protocol/logitech";
 
 const text = (value: string): number[] => [...Buffer.from(value, "ascii")];
 
@@ -33,17 +33,32 @@ class FakeLogitechKeyboard {
   controlMap = new Map([[0x00e4, 0x00e4], [0x00e5, 0x00e5]]);
   brightnessMax = 1000;
   supportsLegacyLighting = true;
+  supportsRgbEffects = true;
   supportsPerKeyLighting = true;
   batteryVoltageMv: number | null = null;
   legacyReadback = true;
   legacyReadbackMatches = true;
   legacyParams = new Array(10).fill(0);
   legacyOrdinal = 0;
+  rgbControl = 0;
+  rgbEvents = 0;
+  rgbTimers: number[] | null = null;
+  rgbBoot: number[] | null = null;
+  shortRgbConfigFails = false;
+  reachable = true;
+  profileMode: number | null = null;
+  rgbPower = 1;
+  rgbEffectIds = [0, 1];
   writes: { reportId: number; featureIndex: number; functionId: number; params: number[] }[] = [];
   private listeners = new Set<(event: HIDInputReportEvent) => void>();
 
   async open(): Promise<void> { this.opened = true; }
   async close(): Promise<void> { this.opened = false; }
+  activity(active: boolean): void {
+    const data = response(8, 1, [Number(active)], this.deviceIndex);
+    data.setUint8(2, 0x10);
+    for (const listener of this.listeners) listener({ reportId: LOGITECH_LONG_REPORT_ID, data, device: this } as unknown as HIDInputReportEvent);
+  }
   addEventListener(_type: "inputreport", listener: (event: HIDInputReportEvent) => void): void { this.listeners.add(listener); }
   removeEventListener(_type: "inputreport", listener: (event: HIDInputReportEvent) => void): void { this.listeners.delete(listener); }
 
@@ -51,6 +66,7 @@ class FakeLogitechKeyboard {
   async receiveFeatureReport(): Promise<DataView> { throw new Error("Logitech test device does not take feature reports."); }
 
   async sendReport(reportId: number, source: BufferSource): Promise<void> {
+    if (!this.reachable) throw new Error("Keyboard is out of radio range");
     const data = source instanceof ArrayBuffer
       ? new Uint8Array(source)
       : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
@@ -58,6 +74,9 @@ class FakeLogitechKeyboard {
     const functionId = ((data[2] ?? 0) >> 4) & 0x0f;
     const params = [...data.slice(3)];
     this.writes.push({ reportId, featureIndex, functionId, params });
+    if (this.shortRgbConfigFails && reportId === LOGITECH_SHORT_REPORT_ID && featureIndex === 8 && (functionId === 3 || functionId === 7)) {
+      throw new Error("Short report timed out");
+    }
     const reply = this.reply(featureIndex, functionId, params);
     const event = { reportId: LOGITECH_LONG_REPORT_ID, data: reply, device: this } as unknown as HIDInputReportEvent;
     for (const listener of this.listeners) listener(event);
@@ -68,8 +87,8 @@ class FakeLogitechKeyboard {
       const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
       const unifiedBattery = this.batteryVoltageMv === null ? 2 : 0;
       const voltageBattery = this.batteryVoltageMv === null ? 0 : 2;
-      const index = new Map([[0x0003, 1], [0x1004, unifiedBattery], [0x1001, voltageBattery], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, 8]]).get(featureId)
-        ?? (this.supportsPerKeyLighting && featureId === 0x8081 ? 6 : this.supportsLegacyLighting && featureId === 0x8070 ? 9 : 0);
+      const index = new Map([[0x0003, 1], [0x1004, unifiedBattery], [0x1001, voltageBattery], [0x8061, 3], [0x8040, 4], [0x1b08, 5], [0x1b04, 7], [0x8071, this.supportsRgbEffects ? 8 : 0]]).get(featureId)
+        ?? (this.profileMode !== null && featureId === 0x8101 ? 10 : this.supportsPerKeyLighting && featureId === 0x8081 ? 6 : this.supportsLegacyLighting && featureId === 0x8070 ? 9 : 0);
       return response(0x00, 0, [index, 0x00, 0x01], this.deviceIndex);
     }
     if (featureIndex === 1) {
@@ -114,14 +133,41 @@ class FakeLogitechKeyboard {
         return response(5, 5, [], this.deviceIndex);
       }
     }
+    if (featureIndex === 10 && functionId === 6) {
+      if (params[0] === 5) this.profileMode = 0;
+      if (params[0] === 3) this.profileMode = 1;
+      return response(10, 6, [this.profileMode ?? 0, 0, 1], this.deviceIndex);
+    }
     if (featureIndex === 8) {
       if (functionId === 0) {
-        if ((params[0] ?? 0) === 0xff) return response(8, 0, [0, 0, 1], this.deviceIndex);
-        if ((params[1] ?? 0) === 0xff) return response(8, 0, [0, 0, 0, 5, 2, 0, 0, 0], this.deviceIndex);
+        if ((params[0] ?? 0) === 0xff) return response(8, 0, [0, 0, 1, 0, this.rgbBoot ? 1 : 0], this.deviceIndex);
+        if ((params[1] ?? 0) === 0xff) return response(8, 0, [0, 0, 0, 1, this.rgbEffectIds.length, 0, 0, 0], this.deviceIndex);
         const effect = params[1] ?? 0;
-        return response(8, 0, [0, effect, 0, effect === 1 ? 1 : 0, 0, 0, 0x13, 0x88], this.deviceIndex);
+        return response(8, 0, [0, effect, 0, this.rgbEffectIds[effect] ?? 0, 0, 0, 0, 30], this.deviceIndex);
       }
-      if (functionId === 5) return response(8, 5, [1, 1, 0], this.deviceIndex);
+      if (functionId === 3 && this.rgbBoot) {
+        const mode = params[0] ?? 0;
+        if (mode === 1) this.rgbBoot = params.slice(3, 10);
+        return response(8, 3, [mode, 0, 1, ...this.rgbBoot], this.deviceIndex);
+      }
+      if (functionId === 8) {
+        const mode = params[0] ?? 0;
+        if (mode === 1) this.rgbPower = params[1] ?? 0;
+        return response(8, 8, [mode, this.rgbPower], this.deviceIndex);
+      }
+      if (functionId === 5) {
+        const mode = params[0] ?? 0;
+        if (mode === 1) {
+          this.rgbControl = params[1] ?? 0;
+          this.rgbEvents = params[2] ?? 0;
+        }
+        return response(8, 5, [mode, this.rgbControl, this.rgbEvents], this.deviceIndex);
+      }
+      if (functionId === 7 && this.rgbTimers) {
+        const mode = params[0] ?? 0;
+        if (mode === 1) this.rgbTimers = params.slice(1, 7);
+        return response(8, 7, [mode, ...this.rgbTimers], this.deviceIndex);
+      }
       if (functionId === 1) return response(8, 1, [...params], this.deviceIndex);
     }
     if (featureIndex === 9) {
@@ -219,6 +265,19 @@ test("the Logitech client reads identity, battery, report rate and brightness ov
   await client.close();
 });
 
+test("An explicit status refresh retries RGB discovery after an incomplete read", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.supportsPerKeyLighting = false;
+  device.supportsLegacyLighting = false;
+  device.supportsRgbEffects = false;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.equal((await client.readStatus()).logitech?.lighting, null);
+  device.supportsRgbEffects = true;
+  assert.equal((await client.readStatus()).logitech?.lighting, null);
+  assert.equal((await client.readStatus({ refreshFeatures: true })).logitech?.lighting?.rgbZones.length, 1);
+  await client.close();
+});
+
 test("RGB effects remain discoverable without per-key or legacy lighting", async () => {
   const device = new FakeLogitechKeyboard();
   device.supportsPerKeyLighting = false;
@@ -304,6 +363,170 @@ test("0x8071 rejects an effect no cluster advertises without writing", async () 
   const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
   await assert.rejects(client.setRgbEffect("Wave"), /No Logitech RGB cluster advertises the Wave effect/);
   assert.equal(device.writes.filter((entry) => entry.featureIndex === 8 && entry.functionId === 1).length, 0);
+  assert.equal(device.rgbControl, 0);
+  await client.close();
+});
+
+test("0x8071 preserves timer flags and verifies an updated inactivity timeout", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.rgbTimers = [0x12, 0x34, 0, 60, 1, 0x2c];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.deepEqual((await client.readStatus()).logitech?.lighting?.timers, { dimAfterSeconds: 60, offAfterDimSeconds: 300 });
+  const requested = { dimAfterSeconds: 90, offAfterDimSeconds: null };
+  assert.deepEqual(await client.setRgbTimers(requested), requested);
+  assert.deepEqual(device.rgbTimers, [0x12, 0x34, 0, 90, 0xff, 0xff]);
+  assert.deepEqual((await client.readStatus()).logitech?.lighting?.timers, requested);
+  await assert.rejects(client.setRgbTimers({ ...requested, dimAfterSeconds: 65535 }), RangeError);
+  assert.equal(device.writes.filter(write => write.featureIndex === 8 && write.functionId === 7 && write.params[0] === 1).length, 1);
+  await client.close();
+});
+
+test("0x8071 sends idle effects to the selected cluster without changing other control flags", async () => {
+  const device = new FakeLogitechKeyboard();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.setRgbEffect("Off", undefined, undefined, { cluster: 0, target: "idle" }));
+  device.rgbTimers = [0, 0, 0, 60, 1, 0x2c];
+  device.rgbControl = 4;
+  device.rgbEvents = 2;
+  await client.setRgbEffect("Off", undefined, undefined, { cluster: 0, target: "idle" });
+  assert.equal(device.rgbControl, 5);
+  assert.equal(device.rgbEvents, 2);
+  const effects = device.writes.filter(write => write.featureIndex === 8 && write.functionId === 1);
+  assert.equal(effects.length, 1);
+  assert.equal(effects[0]?.params[0], 0);
+  assert.equal(effects[0]?.params[12], 5);
+  await client.close();
+});
+
+test("G915 X TKL preserves and verifies both nonvolatile startup colors", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.rgbBoot = [1, 255, 0, 129, 128, 170, 255];
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  device.shortRgbConfigFails = true;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const lighting = (await client.readStatus()).logitech?.lighting;
+  const old = lighting?.startup;
+  assert.ok(old?.enabled);
+  assert.deepEqual(lighting?.timers, { dimAfterSeconds: 60, offAfterDimSeconds: 300 });
+  const next = { ...old, primary: { red: 0, green: 255, blue: 255 } };
+  assert.deepEqual(await client.setStartupLighting(next), next);
+  assert.deepEqual(device.rgbBoot, [1, 0, 255, 255, 128, 170, 255]);
+  await client.setStartupLighting(next);
+  assert.equal(device.writes.filter(write => write.featureIndex === 8 && write.functionId === 3 && write.params[0] === 1).length, 1);
+  await client.close();
+});
+
+test("G915 X TKL claims host mode, encodes new effects, dims, turns off and replays on wake", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 1;
+  device.rgbTimers = [0, 0, 0, 10, 0, 1];
+  device.rgbEffectIds = [0, 1, 0x15, 0x16];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setRgbEffect("Wave", undefined, 3011);
+  assert.equal(device.profileMode, 0);
+  assert.equal(device.rgbControl, 3);
+  assert.equal(device.rgbEvents, 6);
+  assert.equal(device.rgbPower, 1);
+  const original = device.writes.find(write => write.featureIndex === 8 && write.functionId === 1);
+  assert.deepEqual(original?.params.slice(0, 13), [0, 3, 0, 255, 0, 0, 0, 0, 11, 195, 100, 1, 1]);
+  await client.setRgbEffect("Static", { red: 0, green: 255, blue: 255 }, undefined, { target: "idle", intensity: 30 });
+  const idle = device.writes.find(write => write.featureIndex === 8 && write.functionId === 1 && write.params[12] === 5);
+  assert.deepEqual(idle?.params.slice(0, 6), [0, 1, 0, 77, 77, 2]);
+  assert.equal((await client.readStatus()).logitech?.lighting?.idleBrightness, 30);
+  device.activity(false);
+  await client.readStatus();
+  assert.equal(device.rgbPower, 1);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await client.readStatus();
+  assert.equal(device.rgbPower, 2);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await client.readStatus();
+  assert.equal(device.rgbPower, 3);
+  device.activity(true);
+  await client.readStatus();
+  assert.equal(device.rgbPower, 1);
+  assert.equal(device.writes.filter(write => write.featureIndex === 8 && write.functionId === 1 && write.params[12] === 1).length, 2);
+  await client.setZoneColors([{ zone: 1, red: 255, green: 0, blue: 0 }]);
+  await client.setRgbEffect("Static", { red: 0, green: 255, blue: 0 });
+  assert.deepEqual(device.writes.filter(write => write.featureIndex === 10 && write.params[0] !== 0).map(write => write.params[0]), [5, 3, 5]);
+  await client.close();
+  assert.equal(device.rgbControl, 0);
+  assert.equal(device.profileMode, 1);
+});
+
+test("G915 X TKL restores LIGHTSYNC ownership after an interrupted release", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 1;
+  device.rgbControl = 1;
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setRgbEffect("Static", { red: 0, green: 255, blue: 255 });
+  assert.equal(device.rgbControl, 3);
+
+  device.reachable = false;
+  await client.close();
+  assert.equal(device.opened, false);
+  assert.equal(device.rgbControl, 3);
+
+  device.reachable = true;
+  await client.readStatus();
+  assert.equal(device.rgbControl, 1);
+  assert.equal(device.rgbEvents, 0);
+  assert.equal(device.profileMode, 1);
+  await client.close();
+});
+
+test("closing a LIGHTSYNC session cancels queued edits before releasing RGB ownership", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 1;
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setRgbEffect("Static", { red: 0, green: 255, blue: 255 });
+
+  const queued = client.setRgbEffect("Static", { red: 255, green: 0, blue: 0 });
+  const closing = client.close();
+  await assert.rejects(queued, /keyboard disconnected/);
+  await closing;
+  assert.equal(device.rgbControl, 0);
+  assert.equal(device.writes.filter(write => write.featureIndex === 8 && write.functionId === 1).length, 1);
+});
+
+test("G915 X TKL leaves a previously active host profile in host mode on close", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 0;
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setRgbEffect("Static", { red: 255, green: 0, blue: 0 });
+  await client.close();
+  assert.equal(device.rgbControl, 0);
+  assert.equal(device.profileMode, 0);
+  assert.ok(device.writes.every(write => write.featureIndex !== 10 || write.params[0] !== 3));
+});
+
+test("G915 X TKL encodes reactive ripple with its advertised effect and explicit period", async () => {
+  const device = new FakeLogitechKeyboard();
+  device.productId = 0xc357;
+  device.modelIds = [0xc357];
+  device.profileMode = 1;
+  device.rgbTimers = [0, 0, 0, 60, 1, 44];
+  device.rgbEffectIds = [0, 1, 0x17];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const color = { red: 10, green: 40, blue: 225 };
+  await assert.rejects(client.setRgbEffect("Ripple", color, 201), /2 to 200 ms/);
+  assert.equal(device.rgbControl, 0);
+  await client.setRgbEffect("Ripple", color, 85);
+  const write = device.writes.find(entry => entry.featureIndex === 8 && entry.functionId === 1);
+  assert.deepEqual(write?.params.slice(0, 13), [0, 2, 10, 40, 225, 255, 0, 0, 0, 85, 0, 0, 1]);
   await client.close();
 });
 

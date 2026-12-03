@@ -49,8 +49,13 @@ Coverage ledger for the Logitech HID++ 2.0 keyboard driver.
   verified profile-format layout. It does not authenticate a safe edit of
   G HUB's analog profile-header bytes.
 
-No Logitech keyboard has had a write path exercised through this package. Tests
-use a fake HID++ endpoint that answers the documented frames; they prove
+The G915 X LIGHTSPEED TKL (firmware 85.00) was exercised on macOS through a
+physical C547 using the integrated OpenMouse transport. Tests also use a fake
+HID++ endpoint. Direct USB and visual confirmation of reactive Ripple remain
+pending for this model.
+
+No other Logitech keyboard has had a write path exercised through this package.
+Tests use a fake HID++ endpoint that answers the documented frames; they prove
 framing, feature resolution and read-back flow, not firmware behavior on a
 specific model.
 
@@ -89,7 +94,7 @@ transport.
 | Receiver | HID++ pairing slots 1–6 | Root `getFeature` + `0x0003` device information | Probes each slot, matches the reported model ids against the keyboard catalog, and addresses that device index. |
 | Analog switches | `0x1B08` | functions 0–5 | Reads capabilities (raw bytes), rapid-trigger state and key-priority state; writes rapid trigger, key priority and key-travel events with read-back where a getter exists. |
 | Per-key lighting | `0x8081` | presence, individual zones, single-value zones, frame end | Reads present zones, paints one solid colour across them or stages different colours for selected zones, then commits with `frame_end`; optionally claims `0x8071` software control. The fn 1 staging reply is only an acknowledgement and is not compared with the requested zones. |
-| RGB effects | `0x8071` | device/cluster/effect info, set cluster effect | Reads clusters and effect ordinals, claims `ALL_CLUSTERS`, and applies Off, Static, Cycling, Wave or Breathing single to every cluster that advertises it. |
+| RGB effects | `0x8071` | Device and cluster info, effects, power modes, startup colors | The G915 X TKL runs live LIGHTSYNC in host mode using `0x8101` fn 6 and subscribes to hardware activity notifications. The driver returns control when closing the client and retries an interrupted handoff when that client can communicate again. It reads and verifies the two startup colors in `0x8071` nonvolatile configuration and preserves device flags when writing inactivity timers. |
 | Legacy LED zones | `0x8070` | info, zone info, effect info, set zone effect, get zone effect | Enumerates per-zone ordinals; reads the active RAM effect, applies a fixed color or a caller-supplied ten-byte *raw* effect for any advertised zone-local effect ID, and verifies the ordinal and all ten RAM parameter bytes when fn 14 is advertised. No EEPROM writes or undocumented effect-specific parameter encoding. |
 | Key remapping | `0x1B04` | count, info, reporting, set-reporting | Reads controls, their groups and legal targets, and remaps a control with device read-back. |
 
@@ -114,8 +119,7 @@ transport.
   Also not implemented: onboard `0x8100` profile management. The header's six
   analog bytes alone do not establish profile-slot addressing, sector write
   prerequisites or full-header integrity/CRC handling.
-- Hardware verification of any catalogued model. `verified: false` means USB
-  recognition and documented HID++ support only.
+- Full hardware verification across catalogued models and transports.
 
 The driver never writes a feature the keyboard did not advertise. Setters with
 a getter read the value back before reporting success; write-only frames

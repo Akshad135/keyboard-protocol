@@ -562,7 +562,7 @@ export interface LogitechRgbZoneInfo {
   effects: readonly LogitechRgbEffectInfo[];
 }
 
-export type LogitechRgbMode = "Off" | "Static" | "Cycling" | "Wave" | "Breathing single";
+export type LogitechRgbMode = "Off" | "Static" | "Cycling" | "Wave" | "Breathing single" | "Ripple";
 
 const LOGITECH_RGB_EFFECT_IDS: Readonly<Record<number, LogitechRgbMode>> = {
   0x00: "Off",
@@ -572,11 +572,31 @@ const LOGITECH_RGB_EFFECT_IDS: Readonly<Record<number, LogitechRgbMode>> = {
   0x0a: "Breathing single",
   0x15: "Cycling",
   0x16: "Wave",
+  0x17: "Ripple",
 };
 
 export function logitechRgbMode(effectId: number): LogitechRgbMode | null {
   return LOGITECH_RGB_EFFECT_IDS[effectId] ?? null;
 }
+
+export interface LogitechRgbTimers {
+  dimAfterSeconds: number | null;
+  offAfterDimSeconds: number | null;
+}
+
+export interface LogitechRgbColor { red: number; green: number; blue: number }
+export interface LogitechStartupLighting {
+  enabled: boolean;
+  primary: LogitechRgbColor;
+  secondary: LogitechRgbColor;
+}
+
+/** G915 X TKL identifiers for wired, LIGHTSPEED and Bluetooth discovery. */
+export function isLogitechG915XTkl(productId: number): boolean {
+  return productId === 0x40b6 || productId === 0xc357 || productId === 0xb38b;
+}
+
+export type LogitechRgbTarget = "active" | "idle";
 
 export interface LogitechLightingState {
   /** Addressable zone ids reported by 0x8081 presence pages. */
@@ -587,6 +607,10 @@ export interface LogitechLightingState {
   legacyZones: readonly LogitechLegacyZoneInfo[];
   /** Whether 0x8070 fn 14 permits verifying the active RAM effect. */
   legacyEffectReadback: boolean;
+  /** Device-side inactivity timers. A null value disables that transition. */
+  timers?: LogitechRgbTimers | null;
+  startup?: LogitechStartupLighting | null;
+  idleBrightness?: number | null;
 }
 
 export interface LogitechKeyboardState {
