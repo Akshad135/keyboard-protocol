@@ -1,4 +1,7 @@
 export * from "./controls.js";
+export { G915_X_TKL_FACTORY_BLOCKS, G915_X_TKL_GAME_MODE_KEYS, type LogitechGameModeState } from "./game-mode.js";
+export type { LogitechAnimation, LogitechAnimationFrame, LogitechAnimationSlot } from "./onboard-animation.js";
+export type { LogitechOnboardBinding, LogitechOnboardEffect, LogitechOnboardLightingChange, LogitechOnboardLightingMode, LogitechOnboardLightingTarget, LogitechOnboardMemory, LogitechOnboardProfile, LogitechOnboardProfileChanges } from "./onboard.js";
 /**
  * Logitech HID++ 2.0 keyboard codec.
  *
@@ -30,6 +33,9 @@ export const LOGITECH_FEATURE = {
   unifiedBattery: 0x1004,
   reprogControls: 0x1b04,
   analogKeys: 0x1b08,
+  controlList: 0x1b10,
+  disableControls: 0x4523,
+  keyboardLayout: 0x4540,
   brightnessControl: 0x8040,
   colorLedEffects: 0x8070,
   rgbEffects: 0x8071,
@@ -554,6 +560,7 @@ export interface LogitechRgbEffectInfo {
   index: number;
   id: number;
   period: number;
+  capabilities?: number;
 }
 
 export interface LogitechRgbZoneInfo {
@@ -563,6 +570,14 @@ export interface LogitechRgbZoneInfo {
 }
 
 export type LogitechRgbMode = "Off" | "Static" | "Cycling" | "Wave" | "Breathing single" | "Ripple";
+export type LogitechRgbWaveDirection = 1 | 2 | 3 | 6 | 7 | 8;
+
+export function logitechSupportsWaveDirection(effect: LogitechRgbEffectInfo, direction: LogitechRgbWaveDirection): boolean {
+  if (effect.id !== 0x04 && effect.id !== 0x16) return false;
+  if (direction === 1) return true;
+  const mask = effect.capabilities ?? 0;
+  return (mask & 1) !== 0 && (mask & (1 << (direction + 4))) !== 0;
+}
 
 const LOGITECH_RGB_EFFECT_IDS: Readonly<Record<number, LogitechRgbMode>> = {
   0x00: "Off",
@@ -629,6 +644,9 @@ export interface LogitechKeyboardState {
   analog: LogitechAnalogState | null;
   lighting: LogitechLightingState | null;
   controls: readonly import("./controls.js").LogitechControl[] | null;
+  /** Game Mode button state. The firmware does not return the disabled-key bitmap. */
+  gameMode?: import("./game-mode.js").LogitechGameModeState | null;
+  onboardMemory?: boolean;
   wireless: boolean;
   verified: boolean;
 }

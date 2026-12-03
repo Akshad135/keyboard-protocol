@@ -1,4 +1,5 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
+import { buildG915XTklGameModeBitmap, GAME_MODE_CONTROL_COUNT, GAME_MODE_CONTROLS_PER_PAGE, hasG915XTklGameModeControls } from "../../logitech/game-mode.js";
 import {
   LOGITECH_DIRECT_DEVICE_INDEX,
   LOGITECH_FEATURE,
@@ -24,6 +25,7 @@ import {
   decodeLogitechLegacyZoneInfo,
   decodeLogitechLegacyEffectInfo,
   logitechRgbMode,
+  logitechSupportsWaveDirection,
   isLogitechG915XTkl,
   buildLogitechControlRemap,
   decodeLogitechControlInfo,
@@ -39,12 +41,21 @@ import {
   type LogitechBattery,
   type LogitechBrightnessInfo,
   type LogitechDeviceInformation,
+  type LogitechGameModeState,
+  type LogitechOnboardMemory,
+  type LogitechOnboardLightingTarget,
+  type LogitechOnboardProfile,
+  type LogitechOnboardProfileChanges,
+  type LogitechAnimation,
+  type LogitechAnimationSlot,
+  G915_X_TKL_GAME_MODE_KEYS,
   type LogitechKeyboardState,
   type LogitechLightingState,
   type LogitechLegacyLightingInfo,
   type LogitechLegacyActiveEffect,
   type LogitechRgbMode,
   type LogitechRgbColor,
+  type LogitechRgbWaveDirection,
   type LogitechStartupLighting,
   type LogitechRgbTarget,
   type LogitechRgbTimers,
@@ -71,7 +82,7 @@ function rgbChannels(color: LogitechRgbColor): number[] {
   return values;
 }
 
-function rgbEffectParameters(id: number, color: LogitechRgbColor, period: number, intensity: number): number[] {
+function rgbEffectParameters(id: number, color: LogitechRgbColor, period: number, intensity: number, direction = 1): number[] {
   const values = new Array<number>(10).fill(0);
   if (id === 1 || id === 0x0a || id === 0x17) values.splice(0, 3, ...rgbChannels(color));
   if (id === 1) {
@@ -90,7 +101,7 @@ function rgbEffectParameters(id: number, color: LogitechRgbColor, period: number
   }
   if (id === 4) {
     values[6] = period & 255;
-    values[7] = 1;
+    values[7] = direction;
     values[8] = intensity;
     values[9] = period >> 8;
   }
@@ -99,7 +110,7 @@ function rgbEffectParameters(id: number, color: LogitechRgbColor, period: number
     values[6] = period >> 8;
     values[7] = period & 255;
     values[8] = intensity;
-    if (id === 0x16) values[9] = 1;
+    if (id === 0x16) values[9] = direction;
   }
   if (id === 0x17) {
     values[3] = 255;
@@ -159,6 +170,7 @@ export class LogitechKeyboardHidClient {
   private pending: PendingRequest | null = null;
   private deviceIndex = LOGITECH_DIRECT_DEVICE_INDEX;
   private readonly featureIndexes = new Map<number, number>();
+  private gameModeKeys: Pick<LogitechGameModeState, "controls" | "layoutCode"> | null = null;
   private longReports = false;
   private keyboardProductId: number | null = null;
   private receiver = false;
@@ -199,6 +211,13 @@ export class LogitechKeyboardHidClient {
     }
     const pending = this.pending;
     if (!pending) return;
+    if (this.receiver && response.featureIndex === 0x8f && data[2] === pending.featureIndex
+      && data[3] === ((pending.functionId << 4) | pending.softwareId)) {
+      this.pending = null;
+      clearTimeout(pending.timer);
+      pending.reject(new Error(`The Logitech receiver rejected that request (HID++ 1.0 error 0x${data[4]!.toString(16)}).`));
+      return;
+    }
     const isError = response.featureIndex === 0xff;
     if (isError) {
       if (response.requestFeatureIndex !== pending.featureIndex) return;
@@ -220,14 +239,12 @@ export class LogitechKeyboardHidClient {
       this.keyboardProductId = this.endpoint.productId;
       this.receiver = true;
       this.longReports = this.endpoint.longReports;
+      this.listen();
       return;
     }
     if (!LogitechKeyboardHidClient.isSupported(this.device)) throw new Error("Not a supported Logitech HID++ keyboard.");
     if (!this.device.opened) await this.device.open();
-    if (!this.listening) {
-      this.device.addEventListener("inputreport", this.onInputReport);
-      this.listening = true;
-    }
+    this.listen();
     this.longReports = LogitechKeyboardHidClient.hasLongCollection(this.device.collections)
       || LogitechKeyboardHidClient.hasCollectionPage(this.device.collections, LOGITECH_HIDPP_BLUETOOTH_USAGE_PAGE);
     if (!this.indexResolved) {
@@ -237,6 +254,13 @@ export class LogitechKeyboardHidClient {
         this.keyboardProductId = this.device.productId;
         this.indexResolved = true;
       }
+    }
+  }
+
+  private listen(): void {
+    if (!this.listening) {
+      this.device.addEventListener("inputreport", this.onInputReport);
+      this.listening = true;
     }
   }
 
@@ -277,6 +301,7 @@ export class LogitechKeyboardHidClient {
 
   async close(): Promise<void> {
     this.session += 1;
+    this.gameModeKeys = null;
     const pending = this.pending;
     this.pending = null;
     if (pending) {
@@ -320,7 +345,9 @@ export class LogitechKeyboardHidClient {
     const response = await new Promise<LogitechResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pending?.timer === timer) this.pending = null;
-        reject(new Error(`The Logitech keyboard did not answer feature 0x${featureIndex.toString(16)} function 0x${functionId.toString(16)}.`));
+        const error = new Error(`The Logitech keyboard did not answer feature 0x${featureIndex.toString(16)} function 0x${functionId.toString(16)}.`);
+        error.name = "TimeoutError";
+        reject(error);
       }, timeoutMs);
       this.pending = { reportId, featureIndex, functionId, softwareId: (data[2] ?? 0) & 0x0f, resolve, reject, timer };
       void this.device.sendReport(reportId, data).catch((error: unknown) => {
@@ -359,15 +386,27 @@ export class LogitechKeyboardHidClient {
    * error rather than a client that silently invents a keyboard.
    */
   private async resolveReceiverKeyboard(): Promise<void> {
+    // A LIGHTSPEED slot can answer after waking its paired keyboard.
+    const lightspeed = this.device.productId === 0xc547;
+    const timeout = lightspeed ? RESPONSE_TIMEOUT_MS : 350;
+    const identity = async (feature: number, params: readonly number[]) => {
+      const read = () => this.rawRequest(feature, 0, params, timeout);
+      return read().catch(error => {
+        if (lightspeed && error instanceof Error && error.name === "TimeoutError") return read();
+        throw error;
+      });
+    };
     for (const candidate of [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, LOGITECH_DIRECT_DEVICE_INDEX]) {
       this.deviceIndex = candidate;
       try {
-        const rootParams = await this.rawRequest(0, 0, [LOGITECH_FEATURE.deviceInformation >> 8, LOGITECH_FEATURE.deviceInformation & 0xff, 0x00], 350);
+        const rootParams = await identity(0, [LOGITECH_FEATURE.deviceInformation >> 8, LOGITECH_FEATURE.deviceInformation & 0xff, 0x00]);
         const root = decodeLogitechFeatureInfo(rootParams);
         if (!root) continue;
-        const deviceParams = await this.rawRequest(root.index, 0, [0x00, 0x00, 0x00], 350);
+        const deviceParams = await identity(root.index, [0x00, 0x00, 0x00]);
         const info = decodeLogitechDeviceInformation(deviceParams);
-        const productId = info?.modelIds.find((id) => LOGITECH_KEYBOARD_PRODUCTS.has(id));
+        // This G915 advertises its Bluetooth ID first even on LIGHTSPEED.
+        const productId = lightspeed && info?.modelIds.includes(0x40b6)
+          ? 0x40b6 : info?.modelIds.find((id) => LOGITECH_KEYBOARD_PRODUCTS.has(id));
         if (productId === undefined) continue;
         this.keyboardProductId = productId;
         this.featureIndexes.set(LOGITECH_FEATURE.deviceInformation, root.index);
@@ -392,9 +431,19 @@ export class LogitechKeyboardHidClient {
   }
 
   private async readDeviceInformation(): Promise<{ device: LogitechDeviceInformation; firmware: string | null; serial: string | null }> {
-    const index = await this.getFeature(LOGITECH_FEATURE.deviceInformation);
-    if (!index) return { device: { entityCount: 0, unitId: "", transport: [], modelIds: [], extendedModelId: 0, serialNumber: false }, firmware: null, serial: null };
-    const info = decodeLogitechDeviceInformation(await this.request(index, 0x00, [0x00, 0x00, 0x00]));
+    const readInfo = async () => {
+      const index = await this.getFeature(LOGITECH_FEATURE.deviceInformation);
+      const params = index ? await this.request(index, 0x00, [0x00, 0x00, 0x00]) : null;
+      return { index, params };
+    };
+    const { index, params } = await readInfo().catch(error => {
+      // The radio link can still be coming up during either mandatory read.
+      // Retry only while reading this identity over a shared receiver.
+      if (!this.endpoint || !(error instanceof Error) || error.name !== "TimeoutError") throw error;
+      return readInfo();
+    });
+    if (!params) return { device: { entityCount: 0, unitId: "", transport: [], modelIds: [], extendedModelId: 0, serialNumber: false }, firmware: null, serial: null };
+    const info = decodeLogitechDeviceInformation(params);
     if (!info) throw new Error("The Logitech keyboard returned an unreadable device-information block.");
     const firmware = await this.request(index, 0x01, [0x00, 0x00, 0x00])
       .then((params) => decodeLogitechFirmwareInfo(params)?.version ?? null)
@@ -650,12 +699,17 @@ export class LogitechKeyboardHidClient {
   // The G915 X can answer a short request with a long response. Try both
   // report types so capability reads survive a missing or slow HID interface.
   private async readRgbRegister(index: number, fn: number, params: readonly number[], bytes: number, matches = (_reply: Uint8Array) => true): Promise<Uint8Array> {
+    const session = this.session;
     const read = async (long: boolean): Promise<Uint8Array> => {
       const reply = await this.requestMode(index, fn, params, long);
       if (reply.length < bytes || !matches(reply)) throw new Error("The keyboard returned an unexpected LIGHTSYNC response.");
       return reply;
     };
-    return read(false).catch(() => read(true));
+    return read(false).catch(error => {
+      // A retry after close() would reopen the device.
+      if (session !== this.session) throw error;
+      return read(true);
+    });
   }
 
   private async readRgbEffects(index: number, info: Uint8Array | null): Promise<LogitechRgbZoneInfo[]> {
@@ -674,6 +728,7 @@ export class LogitechKeyboardHidClient {
           index: effect,
           id: ((effectInfo[2] ?? 0) << 8) | (effectInfo[3] ?? 0),
           period: ((effectInfo[6] ?? 0) << 8) | (effectInfo[7] ?? 0),
+          capabilities: (effectInfo[4] << 8) | effectInfo[5],
         });
       }
       if (effects.length) zones.push({ index: cluster, location, effects });
@@ -736,13 +791,15 @@ export class LogitechKeyboardHidClient {
   }
 
   private async setRgbPower(index: number, power: number): Promise<void> {
+    const session = this.session;
     for (let attempt = 0; ; attempt++) {
       try {
         await this.requestMode(index, 8, [1, power, 0], true);
         return;
       } catch (error) {
-        if (attempt === 2) throw error;
+        if (attempt === 2 || session !== this.session) throw error;
         await new Promise(resolve => setTimeout(resolve, 100));
+        if (session !== this.session) throw error;
       }
     }
   }
@@ -931,7 +988,7 @@ export class LogitechKeyboardHidClient {
     mode: LogitechRgbMode,
     color?: { red: number; green: number; blue: number },
     periodMs?: number,
-    options: { cluster?: number; target?: LogitechRgbTarget; intensity?: number } = {},
+    options: { cluster?: number; target?: LogitechRgbTarget; intensity?: number; direction?: LogitechRgbWaveDirection } = {},
   ): Promise<void> {
     return this.serialized(async () => {
       const session = this.session;
@@ -957,6 +1014,10 @@ export class LogitechKeyboardHidClient {
         return effect ? [{ zone, effect }] : [];
       });
       if (!effects.length) throw new Error(`No Logitech RGB cluster advertises the ${effectMode} effect.`);
+      if (effectMode === "Wave" && options.direction !== undefined
+        && !effects.every(({ effect }) => logitechSupportsWaveDirection(effect, options.direction!))) {
+        throw new RangeError("The selected RGB clusters do not advertise that wave direction.");
+      }
       if (idle) await this.readRgbPowerConfig(index);
       const keyMode = idle ? null : this.rgbHost;
       const previousEffects = keyMode?.keyColors.size ? keyMode.activeEffects : null;
@@ -985,7 +1046,7 @@ export class LogitechKeyboardHidClient {
         const defaultPeriod = effectMode === "Ripple" ? 50
           : Math.min(Math.floor(65535 / unit), Math.max(1, Math.round(5000 / unit))) * unit;
         const period = periodMs ?? defaultPeriod;
-        const payload = [zone.index, effect.index, ...rgbEffectParameters(effect.id, rgb, period, intensity), flags, 0, 0, 0];
+        const payload = [zone.index, effect.index, ...rgbEffectParameters(effect.id, rgb, period, intensity, options.direction), flags, 0, 0, 0];
         await this.requestMode(index, 1, payload, true);
         if (idle) host?.idleEffects.set(zone.index, payload);
         else if (host) {
@@ -1105,6 +1166,47 @@ export class LogitechKeyboardHidClient {
     });
   }
 
+  /** Update a prepared volatile per-key frame without rereading capabilities. */
+  updateZoneColors(colors: readonly (LogitechRgbColor & { zone: number })[], wake = true): Promise<void> {
+    const frame = colors.map(({ zone, red, green, blue }) => ({ zone, red, green, blue }));
+    return this.serialized(async () => {
+      if (!frame.length) return;
+      const host = this.rgbHost;
+      if (!host || host.releasePending || host.keyIndex === null || frame.some(({ zone }) => !host.keyColors.has(zone))) {
+        throw new Error("Prepare those per-key lighting zones before sending live frames.");
+      }
+      const groups = new Map<number, { rgb: number[]; zones: number[] }>();
+      const seen = new Set<number>();
+      for (const color of frame) {
+        if (seen.has(color.zone)) throw new RangeError(`Duplicate lighting zone ${color.zone}.`);
+        seen.add(color.zone);
+        const rgb = rgbChannels(color);
+        const packed = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+        const group = groups.get(packed) ?? { rgb, zones: [] };
+        group.zones.push(color.zone);
+        groups.set(packed, group);
+      }
+      if (host.dimmed) {
+        if (!wake) return;
+        await this.wakeRgbForEdit(host);
+      }
+      const groupWrites = [...groups.values()].reduce((total, { zones }) => total + Math.ceil(zones.length / 13), 0);
+      if (groupWrites < Math.ceil(frame.length / 4)) {
+        for (const { rgb, zones } of groups.values()) {
+          for (let offset = 0; offset < zones.length; offset += 13) {
+            const chunk = zones.slice(offset, offset + 13);
+            const reply = await this.requestMode(host.keyIndex, 6, [...rgb, ...chunk], true);
+            if (reply[3] !== chunk[0]) throw new Error("The Logitech keyboard did not acknowledge the per-key colour frame.");
+          }
+        }
+        await this.requestMode(host.keyIndex, 7, [0, 0, 0, 0, 0, 0], true);
+      } else {
+        await this.writeZoneFrame(host.keyIndex, frame, false);
+      }
+      for (const { zone, ...color } of frame) host.keyColors.set(zone, color);
+    });
+  }
+
   private async readAnalog(): Promise<LogitechAnalogState | null> {
     const index = await this.getFeature(LOGITECH_FEATURE.analogKeys);
     if (!index) return null;
@@ -1152,10 +1254,184 @@ export class LogitechKeyboardHidClient {
     });
   }
 
+  private isG915XTklLightspeed(): boolean {
+    return (this.keyboardProductId ?? this.device.productId) === 0x40b6 && this.receiver && this.longReports;
+  }
+
+  private async onboardFilesystem() {
+    await this.open();
+    const index = this.isG915XTklLightspeed() ? await this.getFeature(RGB_PROFILE_MANAGEMENT) : 0;
+    if (!index) throw new Error("Onboard profiles are unavailable on this Logitech connection.");
+    const { LogitechOnboardFilesystem } = await import("../../logitech/onboard.js");
+    return new LogitechOnboardFilesystem((fn, params = []) => this.requestMode(index, fn, params, true));
+  }
+
+  readOnboardMemory(): Promise<LogitechOnboardMemory> {
+    return this.serialized(async () => {
+      const state = await (await this.onboardFilesystem()).read();
+      const animations = await this.readOnboardAnimations().catch(() => undefined);
+      return { ...state, animations };
+    });
+  }
+
+  private async readOnboardAnimations(): Promise<LogitechAnimationSlot[] | undefined> {
+    const dfu = await this.getFeature(0x00d0);
+    const rgb = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
+    if (!dfu || !rgb) return undefined;
+    const { readLogitechAnimationSlot } = await import("../../logitech/onboard-animation.js");
+    const request = (fn: number, params: readonly number[]) => this.requestMode(rgb, fn, params, true);
+    return [await readLogitechAnimationSlot(request, 0), await readLogitechAnimationSlot(request, 1)];
+  }
+
+  saveOnboardAnimation(slot: 0 | 1, expectedName: string | null, animation: LogitechAnimation): Promise<LogitechAnimationSlot[]> {
+    return this.serialized(async () => {
+      await this.open();
+      if (!this.isG915XTklLightspeed() || (slot !== 0 && slot !== 1)) throw new Error("Onboard animations are unavailable on this connection.");
+      const animations = await this.readOnboardAnimations();
+      if (!animations || animations.find(item => item.slot === slot)?.name !== expectedName) {
+        throw new Error("The stored animation changed. Read the keyboard again before saving.");
+      }
+      const { encodeLogitechAnimation, uploadLogitechAnimation } = await import("../../logitech/onboard-animation.js");
+      const uuid = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      uuid[6] = uuid[6]! & 0x0f | 0x40;
+      uuid[8] = uuid[8]! & 0x3f | 0x80;
+      const data = encodeLogitechAnimation(animation, uuid);
+      const index = await this.getFeature(0x00d0);
+      const request = (fn: number, params: readonly number[]) => this.rawRequest(index, fn, params, 5000, true);
+      await uploadLogitechAnimation(request, slot, data, () => new Promise(resolve => setTimeout(resolve, 2500)));
+      const confirmed = await this.readOnboardAnimations();
+      if (!confirmed || confirmed.find(item => item.slot === slot)?.name !== animation.name.trim()) {
+        throw new Error("The keyboard acknowledged the upload but did not report the expected animation name.");
+      }
+      return confirmed;
+    });
+  }
+
+  activateOnboardProfile(slot: number): Promise<Pick<LogitechOnboardMemory, "enabled" | "activeSlot">> {
+    return this.serialized(async () => {
+      const fs = await this.onboardFilesystem();
+      const rgb = await this.getFeature(LOGITECH_FEATURE.rgbEffects);
+      if (!rgb) throw new Error("The keyboard did not report its LIGHTSYNC controls.");
+      const readControl = () => this.readRgbRegister(rgb, 5, [0, 0, 0], 3);
+      const active = await fs.activate(slot, async () => {
+        if (this.rgbHost) await this.releaseRgbHost();
+        // Profile mode and LIGHTSYNC ownership are independent. Ownership can
+        // survive a previous client and hide the effect in the selected slot.
+        const flags = await readControl();
+        if (flags[1] & RGB_HOST_CONTROL) await this.setRgbControl(rgb, flags[1] & ~RGB_HOST_CONTROL, 0);
+      });
+      if ((await readControl())[1] & RGB_HOST_CONTROL) {
+        throw new Error("Software still controls the keyboard lighting. Close G HUB and try activating the onboard profile again.");
+      }
+      return active;
+    });
+  }
+
+  leaveOnboardMemory(): Promise<Pick<LogitechOnboardMemory, "enabled" | "activeSlot">> {
+    return this.serialized(async () => (await this.onboardFilesystem()).leave());
+  }
+
+  saveOnboardProfile(slot: number, revision: number, changes: LogitechOnboardProfileChanges): Promise<LogitechOnboardProfile> {
+    return this.serialized(async () => {
+      const fs = await this.onboardFilesystem();
+      const requested = { keys: changes.lighting, ...changes.lightingByTarget };
+      const effects: Partial<Record<LogitechOnboardLightingTarget, number[]>> = {};
+      if (Object.values(requested).some(Boolean)) {
+        const zones = (await this.readLightingZones())?.rgbZones;
+        for (const target of ["keys", "logo", "idleKeys", "idleLogo"] as const) {
+          const change = requested[target];
+          if (!change) continue;
+          const { mode, color = { red: 255, green: 255, blue: 255 }, periodMs = mode === "Ripple" ? 50 : 3000 } = change;
+          const min = mode === "Ripple" ? 2 : 1;
+          const max = mode === "Ripple" ? 200 : 65535;
+          if (!Number.isInteger(periodMs) || periodMs < min || periodMs > max) throw new RangeError("Invalid onboard effect period.");
+          const location = target === "logo" || target === "idleLogo" ? 2 : 1;
+          const effect = zones?.find(zone => zone.location === location)?.effects.find(entry => logitechRgbMode(entry.id) === mode);
+          if (!effect || (mode === "Ripple" && target !== "keys")) throw new Error("The keyboard does not advertise the requested onboard lighting effect for that target.");
+          effects[target] = [effect.id, ...rgbEffectParameters(effect.id, color, periodMs, 100)];
+        }
+      }
+      if (changes.animationSlot !== undefined) {
+        const animations = await this.readOnboardAnimations();
+        if (!animations?.find(item => item.slot === changes.animationSlot)?.name) throw new Error("The selected onboard animation is empty.");
+        effects.keys = [0x0c, changes.animationSlot, 0, 0, 0, 0, 0, 0, 100, 0, 0];
+      }
+      let binding: { index: number; usage: number | null; modifiers: number } | undefined;
+      if (changes.binding) {
+        const { sourceUsage, targetUsage, modifiers } = changes.binding;
+        const gameMode = await this.readGameModeRaw();
+        const id = G915_X_TKL_GAME_MODE_KEYS.get(sourceUsage);
+        const index = id === undefined ? -1 : gameMode?.controls.indexOf(id) ?? -1;
+        if (index < 0 || !await this.getFeature(0x1b05)) throw new Error("The key cannot be assigned on this keyboard.");
+        binding = { index, usage: targetUsage, modifiers };
+      }
+      let gameModeBitmap: Uint8Array | undefined;
+      if (changes.gameModeDisabledKeys) {
+        const gameMode = await this.readGameModeRaw();
+        if (!gameMode) throw new Error("The keyboard did not report its Game Mode controls.");
+        gameModeBitmap = buildG915XTklGameModeBitmap(gameMode.controls, changes.gameModeDisabledKeys);
+      }
+      return fs.save(slot, revision, { ...changes, effects, gameModeBitmap, binding });
+    });
+  }
+
+  private async readGameModeRaw(): Promise<LogitechGameModeState | null> {
+    if (!this.isG915XTklLightspeed()) return null;
+    const index = await this.getFeature(LOGITECH_FEATURE.disableControls);
+    const list = await this.getFeature(LOGITECH_FEATURE.controlList);
+    if (!index || !list) return null;
+    const [flags] = await this.requestMode(index, 1, [], false);
+    if (flags === undefined) throw new Error("The Logitech keyboard did not report its Game Mode state.");
+    if (!this.gameModeKeys) {
+      const [count] = await this.requestMode(list, 0, [], false);
+      if (count !== GAME_MODE_CONTROL_COUNT) return null;
+      const controls: number[] = [];
+      for (let start = 0; start < count; start += GAME_MODE_CONTROLS_PER_PAGE) {
+        const page = await this.requestMode(list, 1, [start], true);
+        if (page.length !== GAME_MODE_CONTROLS_PER_PAGE * 2) throw new Error("Incomplete Logitech Game Mode control list.");
+        for (let offset = 0; offset < page.length; offset += 2) {
+          controls.push((page[offset]! << 8) | page[offset + 1]!);
+        }
+      }
+      if (!hasG915XTklGameModeControls(controls)) return null;
+      const layoutCode = await (async () => {
+        const layout = await this.getFeature(LOGITECH_FEATURE.keyboardLayout);
+        return layout ? (await this.requestMode(layout, 0, [], false))[0] ?? null : null;
+      })().catch(() => null);
+      this.gameModeKeys = { controls, layoutCode };
+    }
+    return { active: Boolean(flags & 1), ...this.gameModeKeys };
+  }
+
+  setGameModeDisabledKeys(disabled: readonly number[]): Promise<LogitechGameModeState> {
+    return this.serialized(async () => {
+      await this.open();
+      const state = await this.readGameModeRaw();
+      if (!state) throw new Error("Game Mode configuration is unavailable on this Logitech connection.");
+      const bitmap = buildG915XTklGameModeBitmap(state.controls, disabled);
+      const index = await this.getFeature(LOGITECH_FEATURE.disableControls);
+      await this.requestMode(index, 0, [...bitmap], true);
+      return state;
+    });
+  }
+
+  /** Name the keyboard this handle reaches without reading any of its settings. */
+  identify(): Promise<{ productId: number; name: string } | null> {
+    return this.serialized(async () => {
+      await this.open();
+      const productId = this.keyboardProductId ?? this.device.productId;
+      const product = LOGITECH_KEYBOARD_PRODUCTS.get(productId);
+      return product ? { productId, name: product.name } : null;
+    });
+  }
+
   readStatus({ refreshFeatures = false }: { refreshFeatures?: boolean } = {}): Promise<KeyboardStatus> {
     return this.serialized(async () => {
       await this.open();
-      if (refreshFeatures) this.featureIndexes.clear();
+      if (refreshFeatures) {
+        this.featureIndexes.clear();
+        this.gameModeKeys = null;
+      }
       const { device, firmware, serial } = await this.readDeviceInformation();
       if (this.rgbHost?.releasePending) await this.releaseRgbHost().catch(() => undefined);
       const battery = await this.readBattery().catch(() => null);
@@ -1163,6 +1439,8 @@ export class LogitechKeyboardHidClient {
       const brightness = await this.readBrightness().catch(() => null);
       const analog = await this.readAnalog().catch(() => null);
       const lighting = await this.readLightingZones().catch(() => null);
+      const gameMode = await this.readGameModeRaw().catch(() => null);
+      const onboardMemory = this.isG915XTklLightspeed() && Boolean(await this.getFeature(RGB_PROFILE_MANAGEMENT).catch(() => 0));
       const productId = this.keyboardProductId ?? this.device.productId;
       const product = LOGITECH_KEYBOARD_PRODUCTS.get(productId);
       if (!product) throw new Error("The Logitech device did not identify a catalogued keyboard.");
@@ -1187,6 +1465,8 @@ export class LogitechKeyboardHidClient {
         analog,
         lighting,
         controls: null,
+        gameMode,
+        onboardMemory,
         wireless,
         verified: product.verified,
       };
