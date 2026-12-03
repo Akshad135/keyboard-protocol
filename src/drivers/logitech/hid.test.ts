@@ -413,3 +413,58 @@ test("a Logitech mouse product id is rejected", () => {
   const device = { ...new FakeLogitechKeyboard(), productId: 0xc094 };
   assert.equal(LogitechKeyboardHidClient.isSupported(device as unknown as HIDDevice), false);
 });
+
+test("the first setter initializes the receiver slot without taking ownership of the physical handle", async () => {
+  const receiver = new FakeLogitechKeyboard();
+  receiver.productId = 0xc547;
+  receiver.deviceIndex = 2;
+  receiver.opened = true;
+  const requests: number[] = [];
+  let rejectTravel = false;
+  const client = new LogitechKeyboardHidClient(receiver as unknown as HIDDevice, {
+    slot: 2, productId: 0xc352, longReports: true,
+    async request(reportId, body) {
+      assert.equal(body[0], 2);
+      requests.push(reportId);
+      if (rejectTravel && body[1] === 5 && body[2] >> 4 === 3) {
+        return Uint8Array.of(2, 0xff, body[1], body[2], 5, 0);
+      }
+      return new Uint8Array(receiver.reply(body[1], body[2] >> 4, Array.from(body.subarray(3))).buffer);
+    },
+  });
+  await client.setBrightness(300);
+  assert.equal(requests[0], LOGITECH_LONG_REPORT_ID);
+  rejectTravel = true;
+  await assert.rejects(client.setKeyTravelEvents(true), /keyboard rejected that request/);
+  await client.close();
+  assert.equal(receiver.opened, true);
+});
+
+test("closing a receiver endpoint discards a late feature lookup before it can send a setter", async () => {
+  const receiver = new FakeLogitechKeyboard();
+  receiver.productId = 0xc547;
+  receiver.deviceIndex = 2;
+  receiver.opened = true;
+  let markStarted!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  let allowReply!: () => void;
+  const reply = new Promise<void>(resolve => { allowReply = resolve; });
+  const requests: number[] = [];
+  const client = new LogitechKeyboardHidClient(receiver as unknown as HIDDevice, {
+    slot: 2, productId: 0xc352, longReports: true,
+    async request(_reportId, body) {
+      requests.push(body[1]);
+      if (body[1] === 0) {
+        markStarted();
+        await reply;
+      }
+      return new Uint8Array(receiver.reply(body[1], body[2] >> 4, Array.from(body.subarray(3))).buffer);
+    },
+  });
+  const result = assert.rejects(client.setBrightness(300), /disconnected/);
+  await started;
+  await client.close();
+  allowReply();
+  await result;
+  assert.deepEqual(requests, [0]);
+});
