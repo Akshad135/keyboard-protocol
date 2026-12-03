@@ -19,6 +19,11 @@ import {
 const ATTEMPTS = 3;
 const REPLY_TIMEOUT_MS = 1200;
 
+/** Older firmware (MAD68 HE 1.06) answers the travel-limit channel with zeros, which means unknown, not a 0 mm range. */
+function knownTravelLimits(limits: AtkTravelLimits): AtkTravelLimits | null {
+  return limits.travelMax > 0 ? limits : null;
+}
+
 export interface AtkKeyboardState {
   productId: number;
   protocolVersion: number | null;
@@ -146,7 +151,7 @@ export class AtkKeyboardHidClient {
       const atk: AtkKeyboardState = {
         productId: this.device.productId,
         protocolVersion: await this.quietly(async () => atkDecodeProtocolVersion(await this.exchange(atkBuildGetProtocolVersion()))),
-        travelLimits: await this.quietly(async () => atkDecodeTravelLimits(await this.exchange(atkBuildGetTravelLimits()))),
+        travelLimits: await this.quietly(async () => knownTravelLimits(atkDecodeTravelLimits(await this.exchange(atkBuildGetTravelLimits())))),
         deadZone: await this.quietly(async () => atkDecodeDeadZone(await this.exchange(atkBuildGetDeadZone()))),
         feature: await this.quietly(async () => atkDecodeFeature(await this.exchange(atkBuildGetFeature()))),
         gameMode: await this.quietly(async () => atkDecodeFlag(await this.exchange(atkBuildGetFlag("gameMode")))),

@@ -9,6 +9,7 @@ export interface AtkKeyboardProduct {
 export const ATK_KEYBOARDS: readonly AtkKeyboardProduct[] = [
   { productId: 0x1044, name: "ATK RS7", rows: 6, cols: 16, group: null },
   { productId: 0x1048, name: "ATK68 V2 Pro", rows: 5, cols: 15, group: null },
+  { productId: 0x105c, name: "MADLIONS MAD68 HE", rows: 5, cols: 15, group: null },
   { productId: 0x1082, name: "EDGE 60HE ULTIMATE", rows: 5, cols: 14, group: "EDGE60-48E" },
   { productId: 0x108e, name: "ATK EDGE75", rows: 6, cols: 15, group: null },
   { productId: 0x1090, name: "ATK EDGE75", rows: 6, cols: 15, group: null },
