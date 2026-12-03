@@ -127,6 +127,23 @@ test("recognises the Air III vendor collection and registers filters", () => {
   assert.ok(!MchoseKeyboardHidClient.isSupported(other.hid));
 });
 
+test("recognises the Mix 87 III on MCHOSE's other vendor id", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.vendorId = 0x3837;
+  fake.productId = 0x300d;
+  assert.ok(MchoseKeyboardHidClient.isSupported(fake.hid));
+  assert.equal(deviceBrand(createSupportedClient(fake.hid)!), "MCHOSE");
+  assert.ok(MCHOSE_HID_FILTERS.some((filter) =>
+    filter.vendorId === 0x3837 && filter.productId === 0x300d && filter.usagePage === 1 && filter.usage === 0));
+  const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();
+  assert.equal(status.name, "Mix 87 III");
+  assert.equal(status.mchose?.layout?.length, 90);
+  assert.equal(status.mchose?.layout?.find((key) => key.label === "E")?.index, 0);
+  const other = new FakeMchoseKeyboard();
+  other.vendorId = 0x3837;
+  assert.ok(!MchoseKeyboardHidClient.isSupported(other.hid), "another product on the Mix vendor id is not a Mix 87");
+});
+
 test("readStatus reads identity, the active profile, performance and key travel", async () => {
   const fake = new FakeMchoseKeyboard();
   const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();

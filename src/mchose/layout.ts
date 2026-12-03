@@ -96,6 +96,109 @@ const ROWS: readonly Row[] = [
 
 export const MCHOSE_ACE68_LAYOUT: readonly MchoseLayoutKey[] = /* @__PURE__ */ ROWS.map(([index, usage, label, row, x, width]) => ({ index, usage, label, row, x, width }));
 
+/**
+ * Mix 87 III drawing from the M HUB layout module
+ * (`layout-mix87_i.<hash>.js`, keyScale 42), 90 keys including the G1/RT/Light
+ * function keys. The vendor drawing does not publish matrix slots, so every
+ * other key starts at 0 and is placed by the keyboard's own default keymap
+ * (command 0x07) on connect; the three function keys use slots 92-94, read
+ * from that keymap on a 1.22 board.
+ */
+const MIX87_ROWS: readonly Row[] = [
+  [92, 251, "G1", 0, 14.26, 0.76],
+  [93, 252, "RT", 0, 15.36, 0.76],
+  [94, 253, "Light", 0, 16.45, 0.76],
+  [0, 41, "Esc", 2, 0.57, 1],
+  [0, 58, "F1", 2, 2.76, 1],
+  [0, 59, "F2", 2, 3.86, 1],
+  [0, 60, "F3", 2, 4.95, 1],
+  [0, 61, "F4", 2, 6.05, 1],
+  [0, 62, "F5", 2, 7.9, 1],
+  [0, 63, "F6", 2, 9, 1],
+  [0, 64, "F7", 2, 10.1, 1],
+  [0, 65, "F8", 2, 11.19, 1],
+  [0, 66, "F9", 2, 13.05, 1],
+  [0, 67, "F10", 2, 14.14, 1],
+  [0, 68, "F11", 2, 15.24, 1],
+  [0, 69, "F12", 2, 16.33, 1],
+  [0, 70, "PrtSc", 2, 17.67, 1],
+  [0, 71, "ScrLk", 2, 18.76, 1],
+  [0, 72, "Pause", 2, 19.86, 1],
+  [0, 53, "~", 3, 0.57, 1],
+  [0, 30, "1", 3, 1.67, 1],
+  [0, 31, "2", 3, 2.76, 1],
+  [0, 32, "3", 3, 3.86, 1],
+  [0, 33, "4", 3, 4.95, 1],
+  [0, 34, "5", 3, 6.05, 1],
+  [0, 35, "6", 3, 7.14, 1],
+  [0, 36, "7", 3, 8.24, 1],
+  [0, 37, "8", 3, 9.33, 1],
+  [0, 38, "9", 3, 10.43, 1],
+  [0, 39, "0", 3, 11.52, 1],
+  [0, 45, "-", 3, 12.62, 1],
+  [0, 46, "=", 3, 13.71, 1],
+  [0, 42, "Bksp", 3, 14.81, 2.52],
+  [0, 73, "Ins", 3, 17.67, 1],
+  [0, 74, "Home", 3, 18.76, 1],
+  [0, 75, "PgUp", 3, 19.86, 1],
+  [0, 43, "Tab", 4, 0.57, 1.62],
+  [0, 20, "Q", 4, 2.29, 1],
+  [0, 26, "W", 4, 3.38, 1],
+  [0, 8, "E", 4, 4.48, 1],
+  [0, 21, "R", 4, 5.57, 1],
+  [0, 23, "T", 4, 6.67, 1],
+  [0, 28, "Y", 4, 7.76, 1],
+  [0, 24, "U", 4, 8.86, 1],
+  [0, 12, "I", 4, 9.95, 1],
+  [0, 18, "O", 4, 11.05, 1],
+  [0, 19, "P", 4, 12.14, 1],
+  [0, 47, "[", 4, 13.24, 1],
+  [0, 48, "]", 4, 14.33, 1],
+  [0, 49, "\\", 4, 15.43, 1.9],
+  [0, 76, "Del", 4, 17.67, 1],
+  [0, 77, "End", 4, 18.76, 1],
+  [0, 78, "PgDn", 4, 19.86, 1],
+  [0, 57, "Caps", 5, 0.57, 1.81],
+  [0, 4, "A", 5, 2.48, 1],
+  [0, 22, "S", 5, 3.57, 1],
+  [0, 7, "D", 5, 4.67, 1],
+  [0, 9, "F", 5, 5.76, 1],
+  [0, 10, "G", 5, 6.86, 1],
+  [0, 11, "H", 5, 7.95, 1],
+  [0, 13, "J", 5, 9.05, 1],
+  [0, 14, "K", 5, 10.14, 1],
+  [0, 15, "L", 5, 11.24, 1],
+  [0, 51, ";", 5, 12.33, 1],
+  [0, 52, "'", 5, 13.43, 1],
+  [0, 40, "Enter", 5, 14.52, 2.81],
+  [0, 225, "LShift", 6, 0.57, 2.48],
+  [0, 29, "Z", 6, 3.14, 1],
+  [0, 27, "X", 6, 4.24, 1],
+  [0, 6, "C", 6, 5.33, 1],
+  [0, 25, "V", 6, 6.43, 1],
+  [0, 5, "B", 6, 7.52, 1],
+  [0, 17, "N", 6, 8.62, 1],
+  [0, 16, "M", 6, 9.71, 1],
+  [0, 54, ",", 6, 10.81, 1],
+  [0, 55, ".", 6, 11.9, 1],
+  [0, 56, "/", 6, 13, 1],
+  [0, 229, "RShift", 6, 14.1, 3.24],
+  [0, 82, "Up", 6, 18.76, 1],
+  [0, 224, "LCtrl", 7, 0.57, 1.29],
+  [0, 227, "Win", 7, 1.95, 1.29],
+  [0, 226, "LAlt", 7, 3.33, 1.29],
+  [0, 44, "Space", 7, 4.71, 7.1],
+  [0, 230, "Ralt", 7, 11.9, 1.29],
+  [0, 255, "FN", 7, 13.29, 1.29],
+  [0, 101, "Menu", 7, 14.67, 1.29],
+  [0, 228, "RCtrl", 7, 16.05, 1.29],
+  [0, 80, "Left", 7, 17.67, 1],
+  [0, 81, "Down", 7, 18.76, 1],
+  [0, 79, "Right", 7, 19.86, 1],
+];
+
+export const MCHOSE_MIX87_LAYOUT: readonly MchoseLayoutKey[] = /* @__PURE__ */ MIX87_ROWS.map(([index, usage, label, row, x, width]) => ({ index, usage, label, row, x, width }));
+
 /** HID usage a default-keymap action stands for: plain keys, modifiers (0xE0-0xE7) and Fn (0xFF). */
 function defaultUsage(action: { type: number; code1: number; code2: number }): number | null {
   if (action.type === 0x10 && action.code1 === 0 && action.code2 !== 0) return action.code2;
@@ -112,11 +215,14 @@ function defaultUsage(action: { type: number; code1: number; code2: number }): n
  * keymap (layer 0 of command 0x07). Keys the keymap does not name keep the
  * slot from the static table.
  */
-export function mchoseLayoutFromDefaults(defaults: readonly { type: number; code1: number; code2: number }[]): MchoseLayoutKey[] {
+export function mchoseLayoutFromDefaults(
+  defaults: readonly { type: number; code1: number; code2: number }[],
+  layout: readonly MchoseLayoutKey[] = MCHOSE_ACE68_LAYOUT,
+): MchoseLayoutKey[] {
   const slots = new Map<number, number>();
   defaults.forEach((action, slot) => {
     const usage = defaultUsage(action);
     if (usage !== null && !slots.has(usage)) slots.set(usage, slot);
   });
-  return MCHOSE_ACE68_LAYOUT.map((key) => ({ ...key, index: slots.get(key.usage) ?? key.index }));
+  return layout.map((key) => ({ ...key, index: slots.get(key.usage) ?? key.index }));
 }

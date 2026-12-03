@@ -1,5 +1,5 @@
 import { MCHOSE_ACE68_SWITCHES } from "./codec.ts";
-import { MCHOSE_ACE68_LAYOUT, type MchoseLayoutKey } from "./layout.ts";
+import { MCHOSE_ACE68_LAYOUT, MCHOSE_MIX87_LAYOUT, type MchoseLayoutKey } from "./layout.ts";
 import { MCHOSE_ACE68_EFFECTS, MCHOSE_ACE68_SIDE_EFFECTS, type MchoseEffect } from "./lighting.ts";
 
 /**
@@ -29,7 +29,15 @@ const ACE68_AIR: MchoseModel = {
   fullTravel: 341,
 };
 
-const MODELS: Readonly<Record<number, MchoseModel>> = { 0x2132: ACE68_AIR, 0x2120: ACE68_AIR };
+const MIX87_III: MchoseModel = {
+  layout: MCHOSE_MIX87_LAYOUT,
+  // Same M HUB lighting bytes; the 87-key board has no side light box.
+  effects: { main: MCHOSE_ACE68_EFFECTS, side: null },
+  switches: MCHOSE_ACE68_SWITCHES,
+  fullTravel: 341,
+};
+
+const MODELS: Readonly<Record<number, MchoseModel>> = { 0x2132: ACE68_AIR, 0x2120: ACE68_AIR, 0x300d: MIX87_III };
 
 /** The model details for a product id from `MCHOSE_PRODUCTS`. */
 export function mchoseModel(productId: number): MchoseModel | undefined {

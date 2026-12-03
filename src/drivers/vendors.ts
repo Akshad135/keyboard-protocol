@@ -49,7 +49,7 @@ import {
   MCHOSE_CONFIG_USAGE,
   MCHOSE_CONFIG_USAGE_PAGE,
   MCHOSE_KEYBOARD_VENDOR_ID,
-  MCHOSE_PRODUCT_IDS,
+  MCHOSE_PRODUCTS,
 } from "@openmouse/keyboard-protocol/mchose";
 
 export const VENDOR_ID = {
@@ -173,8 +173,8 @@ export const ATK_HID_FILTERS: HIDDeviceFilter[] = ATK_KEYBOARD_PRODUCT_IDS.map((
  * explicitly; the keyboard's boot-keyboard, mouse and consumer collections
  * use other usages and stay out of the picker.
  */
-export const MCHOSE_HID_FILTERS: HIDDeviceFilter[] = MCHOSE_PRODUCT_IDS.map((productId) => ({
-  vendorId: MCHOSE_KEYBOARD_VENDOR_ID,
+export const MCHOSE_HID_FILTERS: HIDDeviceFilter[] = MCHOSE_PRODUCTS.map(({ vendorId, productId }) => ({
+  vendorId,
   productId,
   usagePage: MCHOSE_CONFIG_USAGE_PAGE,
   usage: MCHOSE_CONFIG_USAGE,

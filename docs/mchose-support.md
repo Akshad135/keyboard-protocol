@@ -1,18 +1,21 @@
 # MCHOSE magnetic keyboards
 
-Vendor id **`0x41E4`**. Implemented from MCHOSE's M HUB web configurator
-(`https://www.mchose.com.cn/cizhou/CZ_SHARED_DATA/`, `main.7d734adfcc65efb81c4d.js`,
-fetched 2026-10-31), which calls this command set the `glw` family, and
-checked against an **Ace 68 Air III** (`0x41E4:0x2132`, firmware 116,
-controller `GL8KH-PRO`) over USB on Windows.
+Vendor ids **`0x41E4`** and **`0x3837`**. Implemented from MCHOSE's M HUB web
+configurator (`https://www.mchose.com.cn/cizhou/CZ_SHARED_DATA/`,
+`main.7d734adfcc65efb81c4d.js`, fetched 2026-10-31), which calls this command
+set the `glw` family, and checked against an **Ace 68 Air III**
+(`0x41E4:0x2132`, firmware 116, controller `GL8KH-PRO`) and a **Mix 87 III**
+(`0x3837:0x300D`, firmware 1.22, controller `GL8KH-PRO`) over USB on Windows.
 
-MCHOSE also ships keyboards under vendor id `0x3837` that use a different
-protocol (`qhw`, report id `0x4D`). Those are not covered here.
+Most MCHOSE `0x3837` boards speak a different protocol (`qhw`, report id
+`0x4D`) and are not covered. The Mix 87 III is the exception: it answers the
+same `glw` frames on the same usage-`0x0001:0x0000` collection.
 
-| Model | Product id | Status |
+| Model | Vendor:product | Status |
 | --- | --- | --- |
-| Ace 68 Air III | `0x2132` | Verified on hardware (firmware 116); "Hardware checks" lists what was exercised |
-| Ace 68 Air II | `0x2120` | Same layout, keymap and command set in the vendor bundle; not tested |
+| Ace 68 Air III | `0x41E4:0x2132` | Verified on hardware (firmware 116); "Hardware checks" lists what was exercised |
+| Ace 68 Air II | `0x41E4:0x2120` | Same layout, keymap and command set in the vendor bundle; not tested |
+| Mix 87 III | `0x3837:0x300D` | Identity, profile table, function config, key travel, profile names and default keymap read on firmware 1.22; writes not exercised |
 
 ## Transport
 
@@ -143,6 +146,12 @@ keyboard's order is the one the travel table follows (Caps Lock is the only
 key with a deeper factory actuation, 2.50 mm, and sits in slot 46).
 `mchoseLayoutFromDefaults` resolves the slots from the connected keyboard;
 `MCHOSE_ACE68_LAYOUT` is the same table read from an Air III on firmware 116.
+
+The Mix 87 III uses the vendor's 90-key drawing (87 keys plus the G1/RT/Light
+function keys). Its default keymap on firmware 1.22 places every ordinary key;
+the three function keys are `0xF0` actions the usage join cannot name, so the
+static `MCHOSE_MIX87_LAYOUT` keeps the slots read from that keymap (92-94) and
+the connected keymap read can replace the rest.
 
 ### Key actions
 

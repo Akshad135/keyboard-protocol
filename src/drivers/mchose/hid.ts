@@ -68,6 +68,7 @@ import {
   mchoseConfigWithSettings,
   mchoseKeymapOffset,
   mchoseLayoutFromDefaults,
+  mchoseModel,
   mchoseMacroRegionLength,
   MCHOSE_LAYER_COUNT,
   type MchoseAction,
@@ -620,6 +621,7 @@ export class MchoseKeyboardHidClient {
   readStatus(): Promise<KeyboardStatus> {
     return this.serialized(async () => {
       const product = this.requireProduct();
+      const model = mchoseModel(product.productId);
       const info = await this.readInfoValue();
       const base = await this.optionalRead(() => this.readBaseValue());
       const profile = base?.activeProfile ?? 0;
@@ -636,7 +638,7 @@ export class MchoseKeyboardHidClient {
         settings: config ? decodeMchoseSettings(config) : null,
         lighting: config ? decodeMchoseLighting(config) : null,
         profileNames,
-        layout: defaults ? mchoseLayoutFromDefaults(decodeMchoseKeymap(defaults, MCHOSE_KEY_SLOTS)) : null,
+        layout: defaults ? mchoseLayoutFromDefaults(decodeMchoseKeymap(defaults, MCHOSE_KEY_SLOTS), model?.layout) : null,
         travel,
       };
       const firmware = [`Firmware: ${info.firmwareVersion}`];
