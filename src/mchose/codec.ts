@@ -256,6 +256,54 @@ export function mchoseBaseWithActiveProfile(data: Uint8Array, profile: number): 
   return next;
 }
 
+/** Most profiles the M HUB page lets a keyboard hold ("3/3" in its profile list). */
+export const MCHOSE_MAX_PROFILES = 3;
+
+/**
+ * `data` with the next free profile slot added to the list and, unless told
+ * otherwise, made the active one. The slot is the first of the entries after
+ * the used ones in the order list, as the vendor page picks it.
+ */
+export function mchoseBaseWithNewProfile(data: Uint8Array, activate = true): { bytes: number[]; slot: number } {
+  const base = decodeMchoseBase(data);
+  if (!base) throw new Error("The MCHOSE keyboard reported an unreadable profile table.");
+  if (base.profileCount >= MCHOSE_MAX_PROFILES) throw new RangeError(`The keyboard already holds ${MCHOSE_MAX_PROFILES} profiles.`);
+  const slot = base.order[base.profileCount];
+  if (slot === undefined) throw new RangeError("The profile table has no free slot.");
+  const bytes = Array.from(data);
+  bytes[1] = base.profileCount + 1;
+  if (activate) bytes[0] = base.profileCount;
+  return { bytes, slot };
+}
+
+/**
+ * `data` with `profile` taken out of the list. The profiles that remain keep
+ * their order, the freed slot goes first among the unused ones, and the active
+ * position follows its profile (the vendor page writes the table this way:
+ * `[0, 2, 1, 3]` with 3 profiles becomes `[0, 1, 2, 3]` with 2 when slot 2
+ * goes). The active profile and the last profile cannot be removed, and a
+ * table without a valid order list is refused rather than rebuilt from a guess.
+ */
+export function mchoseBaseWithoutProfile(data: Uint8Array, profile: number): number[] {
+  const base = decodeMchoseBase(data);
+  if (!base || base.profileCount !== data[1] || base.order.some((slot, index) => slot !== data[2 + index])) {
+    throw new Error("The MCHOSE keyboard reported an unreadable profile table.");
+  }
+  const position = base.order.indexOf(profile);
+  if (!Number.isInteger(profile) || position < 0 || position >= base.profileCount) {
+    throw new RangeError(`Profile ${profile + 1} is not one of this keyboard's ${base.profileCount} enabled profiles.`);
+  }
+  if (base.profileCount <= 1) throw new RangeError("The last profile cannot be removed.");
+  if (profile === base.activeProfile) throw new RangeError("The active profile cannot be removed; switch to another one first.");
+  const kept = base.order.slice(0, base.profileCount).filter((slot) => slot !== profile);
+  const order = [...kept, profile, ...base.order.slice(base.profileCount)];
+  const bytes = Array.from(data);
+  bytes[0] = kept.indexOf(base.activeProfile);
+  bytes[1] = base.profileCount - 1;
+  order.forEach((slot, index) => { bytes[2 + index] = slot; });
+  return bytes;
+}
+
 /** Wire value of the polling-rate nibble -> Hz, from the vendor app's options. */
 export const MCHOSE_POLLING_RATES: Readonly<Record<number, number>> = {
   0: 16000,
@@ -490,7 +538,12 @@ export function mchoseDisplayProfileName(name: string | null): string | null {
 }
 
 /** Key mode values the vendor app writes; the firmware may hold others. */
-export const MCHOSE_KEY_MODE = { normal: 0, rapidTrigger: 1 } as const;
+/**
+ * Key modes, named as the M HUB trigger page shows them: 0 is a fixed
+ * actuation point, 1 is "Quick Trigger (RT)", and 2 is Quick Trigger with the
+ * page's "Rapid trigger" switch on (the factory setting on the Ace 68 V2 III).
+ */
+export const MCHOSE_KEY_MODE = { normal: 0, rapidTrigger: 1, rapidTriggerSwitch: 2 } as const;
 
 /**
  * One 8-byte key-travel record. Distances are the firmware's own steps:
@@ -601,7 +654,10 @@ export function mchoseMmToSteps(mm: number, stepMm = MCHOSE_TRAVEL_STEP_MM): num
 export interface MchoseKeyTravelUpdate {
   index: number;
   actuation?: number;
+  /** Quick Trigger on (mode 1) or off (mode 0); `keyMode` wins when both are given. */
   rapidTrigger?: boolean;
+  /** The key mode itself, 0-2 (see `MCHOSE_KEY_MODE`). */
+  keyMode?: number;
   rapidTriggerPress?: number;
   rapidTriggerRelease?: number;
   pressDeadzone?: number;
@@ -718,6 +774,10 @@ export function applyMchoseKeyTravelUpdate(key: MchoseKeyTravel, update: MchoseK
     next.actuation = update.actuation;
   }
   if (update.rapidTrigger !== undefined) next.keyMode = update.rapidTrigger ? MCHOSE_KEY_MODE.rapidTrigger : MCHOSE_KEY_MODE.normal;
+  if (update.keyMode !== undefined) {
+    if (!Number.isInteger(update.keyMode) || update.keyMode < 0 || update.keyMode > MCHOSE_KEY_MODE.rapidTriggerSwitch) throw new RangeError("Key mode must be 0-2.");
+    next.keyMode = update.keyMode;
+  }
   if (update.rapidTriggerPress !== undefined) {
     assertRange(update.rapidTriggerPress, mchoseRapidTriggerStep(next.pressPrecision), "Rapid-trigger press");
     next.rapidTriggerPress = update.rapidTriggerPress;

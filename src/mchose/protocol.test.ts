@@ -130,6 +130,11 @@ test("key edits are range-checked against the vendor app's limits", () => {
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, actuation: 9 }), RangeError);
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, actuation: 341 }), RangeError);
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, rapidTriggerPress: 1 }), RangeError);
+  // The three key modes the M HUB trigger page writes.
+  for (const keyMode of [0, 1, 2]) assert.equal(applyMchoseKeyTravelUpdate(key, { index: 0, keyMode }).keyMode, keyMode);
+  assert.equal(applyMchoseKeyTravelUpdate(key, { index: 0, rapidTrigger: false, keyMode: 2 }).keyMode, 2, "keyMode wins");
+  assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, keyMode: 3 }), RangeError);
+  assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, keyMode: 1.5 }), RangeError);
   assert.throws(() => applyMchoseKeyTravelUpdate(key, { index: 0, releaseDeadzone: 51 }), RangeError);
   const fine = { ...key, pressPrecision: 2 };
   assert.equal(applyMchoseKeyTravelUpdate(fine, { index: 0, rapidTriggerPress: 500 }).rapidTriggerPress, 500);
@@ -172,6 +177,8 @@ test("the catalog and layout cover the Ace 68 Air", () => {
   assert.equal(mchoseProduct(0x41e4, 0x2132)?.verified, true);
   assert.equal(mchoseProduct(0x41e4, 0x2120)?.verified, false);
   assert.equal(mchoseProduct(0x3837, 0x2132), undefined);
+  assert.equal(mchoseProduct(0x3837, 0x3024)?.name, "Ace 68 V2 III");
+  assert.equal(mchoseProduct(0x3837, 0x3024)?.verified, false);
   assert.equal(MCHOSE_ACE68_LAYOUT.length, 68);
   const indexes = MCHOSE_ACE68_LAYOUT.map((key) => key.index);
   assert.equal(new Set(indexes).size, 68, "every key has its own slot");
@@ -195,4 +202,26 @@ test("every MCHOSE product has its model details", async () => {
     assert.ok(model, product.name);
     assert.ok(model.layout.length > 0 && model.effects.main.length > 0 && model.switches.length > 0 && model.fullTravel > 0, product.name);
   }
+});
+
+test("the profile table is edited the way the M HUB page writes it", async () => {
+  const { mchoseBaseWithNewProfile, mchoseBaseWithoutProfile, decodeMchoseBase } = await import("./index.ts");
+  const table = (position: number, count: number, order: number[]) => Uint8Array.from([position, count, ...order, 0xaa, 0xbb, ...new Array(48).fill(0xa2)]);
+  const head = (bytes: ArrayLike<number>) => Array.from(bytes).slice(0, 6);
+  // Seen on an Ace 68 V2 III: removing the last of three profiles (slot 1) changed only the count.
+  assert.deepEqual(head(mchoseBaseWithoutProfile(table(0, 3, [0, 2, 1, 3]), 1)), [0, 2, 0, 2, 1, 3]);
+  // Removing slot 2 while slot 1 was active: the freed slot moves behind the used ones and the position follows slot 1.
+  assert.deepEqual(head(mchoseBaseWithoutProfile(table(2, 3, [0, 2, 1, 3]), 2)), [1, 2, 0, 1, 2, 3]);
+  // Adding a profile takes the first free slot, counts it and makes it active.
+  const added = mchoseBaseWithNewProfile(table(0, 2, [0, 2, 1, 3]));
+  assert.equal(added.slot, 1);
+  assert.deepEqual(head(added.bytes), [2, 3, 0, 2, 1, 3]);
+  assert.deepEqual(head(mchoseBaseWithNewProfile(table(0, 2, [0, 2, 1, 3]), false).bytes), [0, 3, 0, 2, 1, 3]);
+  assert.equal(decodeMchoseBase(Uint8Array.from(added.bytes))?.activeProfile, 1);
+  // What cannot be done.
+  assert.throws(() => mchoseBaseWithoutProfile(table(0, 3, [0, 2, 1, 3]), 0), RangeError, "the active profile stays");
+  assert.throws(() => mchoseBaseWithoutProfile(table(0, 1, [0, 1, 2, 3]), 0), RangeError, "the last profile stays");
+  assert.throws(() => mchoseBaseWithoutProfile(table(0, 2, [0, 1, 2, 3]), 3), RangeError, "an unused slot is not a profile");
+  assert.throws(() => mchoseBaseWithNewProfile(table(0, 3, [0, 1, 2, 3])), RangeError, "three is the most");
+  assert.throws(() => mchoseBaseWithoutProfile(table(0, 3, [0, 0, 1, 2]), 1), /unreadable/, "a guessed table is not rebuilt");
 });

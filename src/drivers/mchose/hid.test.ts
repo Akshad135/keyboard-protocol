@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MCHOSE_COMMAND, mchoseChecksum } from "../../mchose/index.ts";
+import { MCHOSE_COMMAND, MCHOSE_CUSTOM_AREA_SIZE, MCHOSE_PROFILE_NAMES_OFFSET, MCHOSE_PROFILE_NAMES_SIZE, encodeMchoseJson, mchoseChecksum } from "../../mchose/index.ts";
 import { MchoseKeyboardHidClient } from "./hid.ts";
 import { createSupportedClient, deviceBrand } from "../registry.ts";
 import { MCHOSE_HID_FILTERS, SUPPORTED_HID_FILTERS, VENDOR_ID } from "../vendors.ts";
@@ -144,6 +144,25 @@ test("recognises the Mix 87 III on MCHOSE's other vendor id", async () => {
   assert.ok(!MchoseKeyboardHidClient.isSupported(other.hid), "another product on the Mix vendor id is not a Mix 87");
 });
 
+test("recognises the Ace 68 V2 III on MCHOSE's other vendor id", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.vendorId = 0x3837;
+  fake.productId = 0x3024;
+  assert.ok(MchoseKeyboardHidClient.isSupported(fake.hid));
+  assert.equal(deviceBrand(createSupportedClient(fake.hid)!), "MCHOSE");
+  assert.ok(MCHOSE_HID_FILTERS.some((filter) =>
+    filter.vendorId === 0x3837 && filter.productId === 0x3024 && filter.usagePage === 1 && filter.usage === 0));
+  const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();
+  assert.equal(status.name, "Ace 68 V2 III");
+  assert.equal(status.mchose?.layout?.length, 68);
+  assert.equal(status.mchose?.layout?.find((key) => key.label === "E")?.index, 0);
+  // The bootloader enumerates as 0x3025 and is not a configuration interface.
+  const boot = new FakeMchoseKeyboard();
+  boot.vendorId = 0x3837;
+  boot.productId = 0x3025;
+  assert.ok(!MchoseKeyboardHidClient.isSupported(boot.hid));
+});
+
 test("readStatus reads identity, the active profile, performance and key travel", async () => {
   const fake = new FakeMchoseKeyboard();
   const status = await new MchoseKeyboardHidClient(fake.hid).readStatus();
@@ -284,7 +303,9 @@ test("advanced-key slots, colours, names and calibration", async () => {
   assert.deepEqual(colors[3], { r: 1, g: 2, b: 3 });
   const names = await client.setProfileName(2, "Aim");
   assert.equal(names[2], "Aim");
-  assert.deepEqual(fake.writes(MCHOSE_COMMAND.setCustomData).map((frame) => frame[4]), [56], "only the frames the JSON needs");
+  assert.deepEqual(fake.writes(MCHOSE_COMMAND.setCustomData).map((frame) => frame[4]), [56, 56, 56, 56], "only the frames the JSON needs, once per profile's copy");
+  const copies = [0, 1, 2, 3].map((slot) => fake.custom.slice(1024 * slot + 336, 1024 * slot + 336 + 56).join(","));
+  assert.ok(copies.every((copy) => copy === copies[0]), "every profile holds the same list");
   await client.calibrate("start");
   await client.calibrate("end");
   assert.deepEqual(fake.calibration, [MCHOSE_COMMAND.startCalibration, MCHOSE_COMMAND.endCalibration]);
@@ -360,4 +381,92 @@ test("closing while the device is still opening leaves it closed", async () => {
   assert.equal(fake.listeners.size, 0, "no report listener left behind");
   fake.open = async () => { fake.opened = true; };
   assert.ok((await client.readBase()).profileCount > 0, "a later open starts a new session");
+});
+
+test("a profile is added as a copy and removed again, in the order the page writes", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 2, 0, 2, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  // Give profile 0 recognisable data in every block that is copied.
+  fake.config[0]![20] = 9;
+  fake.config[0]![1] = 0x50 | 0x01; // the Windows Fn layer is showing
+  fake.colors.splice(0, 3, 1, 2, 3);
+  fake.travel[0]!.splice(8, 8, 0xa1, 0x02, 0x4a, 0x00, 0x4a, 0x1e, 0x4a, 0x1e);
+  fake.keymap.splice(3, 3, 0x10, 0x00, 0x14);
+  fake.keymap.splice(512 * 3 + 6, 3, 0x10, 0x00, 0x15);
+  fake.dks.splice(0, 2, 7, 8);
+  fake.modTap.splice(0, 2, 5, 6);
+  fake.toggle.splice(0, 2, 3, 4);
+  fake.custom.splice(700, 2, 0x41, 0x42);
+  const client = new MchoseKeyboardHidClient(fake.hid);
+
+  const created = await client.createProfile(0, "Copy");
+  assert.deepEqual([created.activeProfile, created.profileCount], [1, 3], "slot 1 is the first free one and becomes active");
+  assert.equal(fake.config[1]![20], 9, "settings are copied");
+  assert.equal(fake.config[1]![1] & 0x0f, 4, "the layer nibble follows the slot and the copy starts on its base layer");
+  assert.deepEqual(fake.colors.slice(512, 515), [1, 2, 3]);
+  assert.deepEqual(fake.travel[1]!.slice(8, 16), fake.travel[0]!.slice(8, 16));
+  assert.deepEqual(fake.keymap.slice(2048 + 3, 2048 + 6), [0x10, 0x00, 0x14], "layer 0 of the new slot");
+  assert.deepEqual(fake.keymap.slice(2048 + 512 * 3 + 6, 2048 + 512 * 3 + 9), [0x10, 0x00, 0x15], "layer 3 of the new slot");
+  assert.deepEqual([fake.dks[768], fake.modTap[256], fake.toggle[128]], [7, 5, 3]);
+  assert.deepEqual(fake.custom.slice(1024 + 700, 1024 + 702), [0x41, 0x42]);
+  assert.equal((await client.readProfileNames())[1], "Copy");
+  // The profile table is written last.
+  const order = fake.sent.filter((frame) => frame[0] === 0x55).map((frame) => frame[1]);
+  assert.equal(order.lastIndexOf(MCHOSE_COMMAND.setBase) > order.lastIndexOf(MCHOSE_COMMAND.setKeyTravel), true);
+  await assert.rejects(client.createProfile(0, "Fourth"), RangeError, "three is the most");
+  await assert.rejects(client.createProfile(0, ""), RangeError);
+  await assert.rejects(client.createProfile(0, "x".repeat(16)), RangeError);
+
+  // Removing a profile other than the active one.
+  await assert.rejects(client.deleteProfile(1), RangeError, "the active profile stays");
+  await client.setActiveProfile(0);
+  const left = await client.deleteProfile(2);
+  assert.deepEqual([left.activeProfile, left.profileCount, [...left.order]], [0, 2, [0, 1, 2, 3]]);
+  assert.equal((await client.readProfileNames())[2], null, "its name is cleared");
+});
+
+test("a profile is exported and imported into another profile, keeping that profile's own layer", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 2, 0, 2, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  fake.config[0]![20] = 9;
+  fake.config[1]![1] = 0x50 | 0x04;
+  fake.colors.splice(0, 3, 1, 2, 3);
+  fake.keymap.splice(3, 3, 0x10, 0x00, 0x14);
+  fake.dks.splice(0, 2, 7, 8);
+  fake.modTap.splice(0, 2, 5, 6);
+  fake.toggle.splice(0, 2, 3, 4);
+  const client = new MchoseKeyboardHidClient(fake.hid);
+  const snapshot = await client.exportProfile(0);
+  // A saved file goes through JSON.
+  await client.importProfile(1, JSON.parse(JSON.stringify(snapshot)));
+  assert.equal(fake.config[1]![20], 9);
+  assert.equal(fake.config[1]![1] & 0x0f, 4, "profile 1 keeps its own layer");
+  assert.deepEqual(fake.colors.slice(512, 515), [1, 2, 3]);
+  assert.deepEqual(fake.keymap.slice(2048 + 3, 2048 + 6), [0x10, 0x00, 0x14]);
+  assert.deepEqual([fake.dks[768], fake.modTap[256], fake.toggle[128]], [7, 5, 3]);
+  await assert.rejects(client.importProfile(1, { ...snapshot, format: "other" }), RangeError);
+  await assert.rejects(client.importProfile(1, { ...snapshot, travel: "zz" }), RangeError);
+});
+
+test("a new profile keeps the other names from profile 0's list, not from the copied profile's", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 1, 2, 0, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  const names = (list: string[], slot: number) =>
+    fake.custom.splice(MCHOSE_CUSTOM_AREA_SIZE * slot + MCHOSE_PROFILE_NAMES_OFFSET, MCHOSE_PROFILE_NAMES_SIZE, ...encodeMchoseJson(list, MCHOSE_PROFILE_NAMES_SIZE));
+  names(["", "", "Game", ""], 0);
+  names(["", "", "Old", ""], 2);
+  const client = new MchoseKeyboardHidClient(fake.hid);
+
+  await client.createProfile(2, "New");
+  assert.deepEqual((await client.readProfileNames()).slice(0, 3), ["New", null, "Game"]);
+});
+
+test("an import with a missing keymap layer is refused before anything is written", async () => {
+  const fake = new FakeMchoseKeyboard();
+  fake.base = [0, 2, 0, 2, 1, 3, 0xaa, 0xbb, ...new Array(48).fill(0xa2)];
+  const client = new MchoseKeyboardHidClient(fake.hid);
+  const snapshot = await client.exportProfile(0);
+  const sent = fake.sent.length;
+  await assert.rejects(client.importProfile(1, { ...snapshot, keymap: new Array(4) }), RangeError);
+  assert.equal(fake.sent.slice(sent).filter((frame) => frame[0] === 0x55 && frame[1] !== MCHOSE_COMMAND.getFuncConfig).length, 0);
 });

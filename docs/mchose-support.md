@@ -5,17 +5,20 @@ configurator (`https://www.mchose.com.cn/cizhou/CZ_SHARED_DATA/`,
 `main.7d734adfcc65efb81c4d.js`, fetched 2026-10-31), which calls this command
 set the `glw` family, and checked against an **Ace 68 Air III**
 (`0x41E4:0x2132`, firmware 116, controller `GL8KH-PRO`) and a **Mix 87 III**
-(`0x3837:0x300D`, firmware 1.22, controller `GL8KH-PRO`) over USB on Windows.
+(`0x3837:0x300D`, firmware 1.22, controller `GL8KH-PRO`) over USB on Windows, and
+an **Ace 68 V2 III** (`0x3837:0x3024`, firmware 116) over USB on Linux (hidraw).
 
 Most MCHOSE `0x3837` boards speak a different protocol (`qhw`, report id
 `0x4D`) and are not covered. The Mix 87 III is the exception: it answers the
-same `glw` frames on the same usage-`0x0001:0x0000` collection.
+same `glw` frames on the same usage-`0x0001:0x0000` collection, and so does the
+Ace 68 V2 III.
 
 | Model | Vendor:product | Status |
 | --- | --- | --- |
 | Ace 68 Air III | `0x41E4:0x2132` | Verified on hardware (firmware 116); "Hardware checks" lists what was exercised |
 | Ace 68 Air II | `0x41E4:0x2120` | Same layout, keymap and command set in the vendor bundle; not tested |
 | Mix 87 III | `0x3837:0x300D` | Identity, profile table, function config, key travel, profile names and default keymap read on firmware 1.22; writes not exercised |
+| Ace 68 V2 III | `0x3837:0x3024` | Identity, profile table, function config, lighting, key travel, keymap and key colours read on firmware 116; a lighting and a key-colour write confirmed and restored; the rest not exercised |
 
 ## Transport
 
@@ -116,13 +119,20 @@ read, then compare all 64 bytes on read-back.
 | Byte | Field |
 | --- | --- |
 | 0 | High nibble `0xA` on every captured key (kept as read), low nibble switch type |
-| 1 | Low nibble key mode (0 normal, 1 rapid trigger), high nibble priority |
+| 1 | Low nibble key mode, high nibble priority |
 | 2, 3 bit 0 | Actuation, 9 bits, stored minus one |
 | 3 bits 3-4 / 1-2 | Press / release rapid-trigger precision |
 | 4, 5 bit 0 | Rapid-trigger press, 9 bits, stored minus one |
 | 5 bits 1-7 | Press dead zone |
 | 6, 7 bit 0 | Rapid-trigger release, 9 bits, stored minus one |
 | 7 bits 1-7 | Release dead zone |
+
+Key mode, from the M HUB trigger page on an Ace 68 V2 III (each switch was
+turned on a key and the frames it wrote were read): 0 is a fixed actuation point
+(Quick Trigger off), 1 is Quick Trigger (RT) with the page's "Rapid trigger"
+switch off, and 2 is Quick Trigger with that switch on, which is how the
+keyboard ships. In the page's "Key Deadzone" the Top value is the press dead
+zone (byte 5) and Bottom is the release dead zone (byte 7).
 
 Units, from the vendor app's conversions:
 
@@ -146,6 +156,11 @@ keyboard's order is the one the travel table follows (Caps Lock is the only
 key with a deeper factory actuation, 2.50 mm, and sits in slot 46).
 `mchoseLayoutFromDefaults` resolves the slots from the connected keyboard;
 `MCHOSE_ACE68_LAYOUT` is the same table read from an Air III on firmware 116.
+
+The Ace 68 V2 III uses the same 68-key drawing and slot numbers as the Air: all
+68 keys resolved from its own default keymap (firmware 116) match
+`MCHOSE_ACE68_LAYOUT` slot for slot. It has no light box, so its model lists no
+side effects.
 
 The Mix 87 III uses the vendor's 90-key drawing (87 keys plus the G1/RT/Light
 function keys). Its default keymap on firmware 1.22 places every ordinary key;
@@ -205,6 +220,20 @@ The delay follows the step; under 5 ms is written as 4, meaning none.
 Writing the first frame takes a flash erase (180 ms measured); the driver
 resends a frame that gets no answer, twice at most, as the vendor app does.
 
+### Profiles on the keyboard
+
+`createProfile(from, name, activate)` adds a profile as a copy of another: its
+data goes into the first free slot, then the name, and the profile table last,
+so the keyboard never lists a half-written profile (three at most).
+`deleteProfile(profile)` takes a profile off the table and clears its name; the
+active and the last profile stay. `factoryReset(profile | "all")` is the vendor
+app's restore (the keyboard reboots). `exportProfile` and `importProfile` move a
+profile's settings, lighting, colours, travel, keymap layers and advanced keys
+as hex strings (format `openmouse-mchose-profile-1`, not the vendor's JSON);
+the target keeps its own name and layer number, and macros are not included.
+Table writes made soon after a settings write can come out garbled, so every
+block is read back and rewritten after a pause if it differs.
+
 ### Lighting
 
 In the function config: backlight effect, brightness (0-100), `4 - speed`,
@@ -259,3 +288,17 @@ change written, read back and then restored:
 
 Not exercised: how advanced keys and macros behave when typed, the Air II,
 wireless models.
+
+On the Ace 68 V2 III (`0x3837:0x3024`, firmware 116), through
+`MchoseKeyboardHidClient` over `/dev/hidraw` on Linux:
+
+- Info, profile table, function config, lighting, key travel, keymap and key
+  colour reads decode; the layout resolved from the default keymap matches the
+  static Ace 68 table.
+- Backlight brightness written and read back, and one per-key colour written
+  straight after that settings write and again 2.5 s later, each confirmed by
+  read-back; then both restored, byte-identical to a dump taken first.
+
+Not exercised: polling rate (the supported list is copied from the Air),
+actuation and rapid-trigger writes, keymaps, macros, advanced keys, calibration
+and factory reset on this model.

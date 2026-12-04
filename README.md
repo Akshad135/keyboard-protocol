@@ -51,7 +51,7 @@ filters, the driver registry, and shared status types live under
 | ATK (Hall-effect and RS series) | `@openmouse/keyboard-protocol/atk` |
 | Glorious (stock firmware) | `@openmouse/keyboard-protocol/glorious` |
 | VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
-| MCHOSE (Ace 68 Air, Mix 87 III) | `@openmouse/keyboard-protocol/mchose` |
+| MCHOSE (Ace 68 Air, Ace 68 V2 III, Mix 87 III) | `@openmouse/keyboard-protocol/mchose` |
 
 The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and
 covers keymaps, keycode names, encoders, macros and custom-menu lighting. Layout
@@ -145,6 +145,14 @@ lighting, per-key colours, calibration and factory reset. Every write is
 confirmed by read-back. It was tested on an Air III with firmware 116; the
 ledger lists exactly which reads and writes were exercised on hardware. The
 Air II (`0x2120`) is catalogued from the same bundle and is untested.
+
+The Ace 68 V2 III (`0x3837:0x3024`, firmware 116) is the same `glw` command set
+under MCHOSE's other vendor id, with the Air's 68-key layout and lighting bytes
+but no light box. Through the driver its identity, profile table, function
+config, lighting, key travel, keymap and key colours were read on hardware, and
+a lighting and a per-key colour write were confirmed by read-back and restored.
+It is catalogued as unverified until the rest is exercised. The bootloader
+enumerates as `0x3837:0x3025` and is not claimed.
 
 The Mix 87 III (`0x3837:0x300D`) is the same `glw` command set under MCHOSE's
 other vendor id; its identity, profile table, function config, key travel,
