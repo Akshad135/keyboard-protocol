@@ -93,8 +93,7 @@ status]`, read with fn 0) when neither `0x1004` nor `0x1001` is advertised.
 Fn inversion (`0x40A0`, or `0x40A2` when that is absent) reads bit 0 of fn 0
 and writes `[state]` with fn 1, verified by a read-back. State 1 means the top
 row sends media keys without Fn and F1–F12 need Fn; the K400 Plus reads
-`01 01` (state, then power-on default) after a power cycle. `0x40A3` (K375s-style
-Fn swap with a `0xFF` prefix) is not implemented.
+`01 01` (state, then power-on default) after a power cycle.
 
 A K400 Plus (wpid `0x404D`, HID++ 4.1) on a `0xC52B` receiver was probed
 read-only and then driven through OpenMouse. It advertises `0x0003`, `0x0005`,
@@ -139,6 +138,19 @@ only. Battery was read at 90% over `0x1000`.
 - `0x2005` (swap button cancel) and `0x6100` (raw touchpad reports) have no
   setting here.
 
+### MX Keys (original)
+
+The original MX Keys identifies as `0xB35B` over Bluetooth LE and `0x408A`
+through a Unifying receiver, according to [Solaar's MX Keys hardware report](https://github.com/pwr-Solaar/Solaar/issues/979).
+Its battery uses `0x1000`. The [multi-host Fn inversion feature](https://openlogi.org/hidpp/features/x40a3-fn-inversion-multi-host)
+(`0x40A3`) reads with fn 0 `[0xFF, 0, 0]` and writes with fn 1
+`[0xFF, state, 0]` for the current Easy-Switch host. The reply's second byte
+is the state, which the driver reads back after a write.
+
+Both connection paths are covered by simulated driver tests. The catalog
+entry is unverified on hardware through OpenMouse. MX Keys S and Mini use
+different device IDs and are not included.
+
 ## Transport
 
 HID++ 2.0 rides on usage page `0xFF00` (USB) or `0xFF43` (Bluetooth). Requests
@@ -147,9 +159,8 @@ are output reports on report id `0x10` (short, three parameters) or `0x11`
 the device index is `0xFF` for a directly attached keyboard. Replies arrive as
 input reports and are matched by device index, feature index and function.
 
-Product ids are restricted to the keyboard rows in G HUB's catalog so the same
-predicate cannot claim a Logitech mouse or headset, which speak the same
-transport.
+Product ids are restricted to catalogued keyboards so the same predicate
+cannot claim a Logitech mouse or headset, which speak the same transport.
 
 ## Implemented
 
@@ -157,8 +168,8 @@ transport.
 | --- | --- | --- | --- |
 | Identity | `0x0003` | `getDeviceInfo`, `getFwInfo`, `getSerialNumber` | Unit id, transport bits, model ids, firmware version, serial when advertised. |
 | Battery | `0x1004` | `getBatteryCapabilities`, `getBatteryInfo` | Percentage only when the gauge capability is set; otherwise the coarse level. |
-| Battery (legacy) | `0x1001`, `0x1000` | `getBatteryVoltage`, `getBatteryLevelStatus` | Voltage curve for `0x1001`; reported percentage and charge status for `0x1000` (K400 family). |
-| Fn inversion | `0x40A0`, `0x40A2` | `getFnInversion`, `setFnInversion` | Reads and toggles whether F1–F12 or the media keys are the default, with read-back. |
+| Battery (legacy) | `0x1001`, `0x1000` | `getBatteryVoltage`, `getBatteryLevelStatus` | Voltage curve for `0x1001`; reported percentage and charge status for `0x1000`. |
+| Fn inversion | `0x40A0`, `0x40A2`, `0x40A3` | `getFnInversion`, `setFnInversion` | Reads and toggles whether F1–F12 or the media keys are the default, with read-back. Multi-host devices target the current Easy-Switch host. |
 | Unifying pairing | Receiver register `0xB5` | HID++ 1.0 long register read | Names a paired keyboard by wpid when it lacks `0x0003`. |
 | Polling rate | `0x8061` | `getActualReportRateList`, `getReportRate`, `setReportRate` | Reads the advertised mask, writes a discriminant and verifies the read-back. |
 | Brightness and illumination | `0x8040` | functions 0–4 | Reads the range and current brightness; writes big-endian brightness and verifies it. When the illumination capability is advertised, reads and toggles backlight power independently, with read-back. |

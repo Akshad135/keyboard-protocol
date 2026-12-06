@@ -519,22 +519,26 @@ export class LogitechKeyboardHidClient {
     // Older boards (G915 and siblings) expose only the voltage feature.
     const voltageIndex = await this.getFeature(LOGITECH_FEATURE.batteryVoltage);
     if (voltageIndex) return decodeLogitechBatteryVoltage(await this.request(voltageIndex, 0x00, [0x00, 0x00, 0x00]));
-    // Unifying office keyboards (K400 family) report the original batteryStatus.
+    // Office keyboards such as the K400 and MX Keys report the original batteryStatus.
     const statusIndex = await this.getFeature(LOGITECH_FEATURE.batteryStatus);
     if (!statusIndex) return null;
     return decodeLogitechBatteryStatus(await this.request(statusIndex, 0x00, [0x00, 0x00, 0x00]));
   }
 
-  /** The advertised Fn-inversion feature index, preferring the original `0x40A0`. */
-  private async fnInversionIndex(): Promise<number> {
-    return (await this.getFeature(LOGITECH_FEATURE.fnInversion))
-      || this.getFeature(LOGITECH_FEATURE.newFnInversion);
+  private async fnInversionFeature(): Promise<{ index: number; multiHost: boolean }> {
+    const index = (await this.getFeature(LOGITECH_FEATURE.fnInversion))
+      || (await this.getFeature(LOGITECH_FEATURE.newFnInversion));
+    if (index) return { index, multiHost: false };
+    return { index: await this.getFeature(LOGITECH_FEATURE.multiHostFnInversion), multiHost: true };
   }
 
   private async readFnInversion(): Promise<boolean | null> {
-    const index = await this.fnInversionIndex();
+    const { index, multiHost } = await this.fnInversionFeature();
     if (!index) return null;
-    return decodeLogitechFnInversion(await this.request(index, 0x00, [0x00, 0x00, 0x00]));
+    // 0x40A3 addresses the current Easy-Switch host with 0xFF and returns
+    // the host index before the inversion state.
+    const params = await this.request(index, 0x00, [multiHost ? 0xff : 0x00, 0x00, 0x00]);
+    return decodeLogitechFnInversion(multiHost ? params.subarray(1) : params);
   }
 
   private async readDisabledKeys(): Promise<LogitechDisabledKeys | null> {
@@ -671,15 +675,16 @@ export class LogitechKeyboardHidClient {
   }
 
   /**
-   * Make F1–F12 the default (`true`) or the media keys (`false`). Writes
+   * Make the media keys the default (`true`) or F1–F12 (`false`). Writes
    * `setFnInversion` and confirms the change with a read-back.
    */
   setFnInversion(inverted: boolean): Promise<boolean> {
     return this.serialized(async () => {
       await this.open();
-      const index = await this.fnInversionIndex();
+      const { index, multiHost } = await this.fnInversionFeature();
       if (!index) throw new Error("This Logitech keyboard does not expose an Fn-inversion feature.");
-      await this.request(index, 0x01, [inverted ? 0x01 : 0x00, 0x00, 0x00]);
+      const state = inverted ? 0x01 : 0x00;
+      await this.request(index, 0x01, multiHost ? [0xff, state, 0x00] : [state, 0x00, 0x00]);
       const confirmed = await this.readFnInversion();
       if (confirmed !== inverted) throw new Error("The Logitech keyboard did not confirm the Fn-inversion change.");
       return confirmed;

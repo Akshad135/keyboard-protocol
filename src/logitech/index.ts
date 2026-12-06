@@ -34,6 +34,7 @@ export const LOGITECH_FEATURE = {
   unifiedBattery: 0x1004,
   fnInversion: 0x40a0,
   newFnInversion: 0x40a2,
+  multiHostFnInversion: 0x40a3,
   reprogControls: 0x1b04,
   analogKeys: 0x1b08,
   controlList: 0x1b10,
@@ -118,6 +119,9 @@ export const LOGITECH_KEYBOARD_PRODUCTS: ReadonlyMap<number, LogitechKeyboardPro
   // exercised on hardware through this package (C52B receiver); `verified`
   // stays false like the rest of the catalog until maintainers flip it.
   [0x404d, { name: "K400 Plus", wireless: true, verified: false, source: SOLAAR_SOURCE }],
+  // Original MX Keys: Unifying wireless product id and Bluetooth LE product id.
+  [0x408a, { name: "MX Keys", wireless: true, verified: false, source: SOLAAR_SOURCE }],
+  [0xb35b, { name: "MX Keys", wireless: true, verified: false, source: SOLAAR_SOURCE }],
 ]);
 
 export const LOGITECH_KEYBOARD_PRODUCT_IDS: readonly number[] = [...LOGITECH_KEYBOARD_PRODUCTS.keys()];
@@ -397,8 +401,8 @@ export function decodeLogitechBatteryStatus(params: Uint8Array): LogitechBattery
 }
 
 /**
- * `0x40A0` fnInversion / `0x40A2` newFnInversion `getFnInversion` reply.
- * Bit 0 of byte 0 is set when the F-row sends F1–F12 without Fn held.
+ * Fn-inversion state at the start of the supplied bytes. Bit 0 is set when
+ * the F-row sends its special functions without Fn held.
  */
 export function decodeLogitechFnInversion(params: Uint8Array): boolean | null {
   if (params.length < 1) return null;
@@ -861,10 +865,9 @@ export interface LogitechKeyboardState {
   gameMode?: import("./game-mode.js").LogitechGameModeState | null;
   onboardMemory?: boolean;
   /**
-   * `0x40A0`/`0x40A2` Fn inversion: true when the top row sends its media or
-   * special functions without Fn and F1–F12 need Fn (the K400 Plus default,
-   * Solaar's "swap Fx function"); false when F1–F12 work without Fn. Absent or
-   * null when the keyboard does not advertise it.
+   * Fn inversion (`0x40A0`, `0x40A2`, or `0x40A3`): true when the top row
+   * sends its media or special functions without Fn; false when F1–F12
+   * work without Fn. Absent or null when the keyboard does not advertise it.
    */
   fnInversion?: boolean | null;
   /** `0x4521` keys the firmware can disable, and which are disabled. */

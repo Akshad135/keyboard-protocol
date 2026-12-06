@@ -254,6 +254,91 @@ class FakeLogitechKeyboard {
   }
 }
 
+class FakeMxKeys extends FakeLogitechKeyboard {
+  override productId = 0xb35b;
+  override productName = "MX Keys";
+  override collections = [{ usagePage: 0xff43, usage: 1, inputReports: [], outputReports: [], featureReports: [], children: [] }];
+  fnInverted = false;
+  ignoreFnWrite = false;
+
+  override reply(featureIndex: number, functionId: number, params: number[]): DataView {
+    if (featureIndex === 0 && functionId === 0) {
+      const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+      const index = new Map([[0x0003, 1], [0x1000, 2], [0x40a3, 3]]).get(featureId) ?? 0;
+      return response(0, 0, [index, 0, 0], this.deviceIndex);
+    }
+    if (featureIndex === 1 && functionId === 0) {
+      // Synthetic identity, with the original MX Keys' Bluetooth and Unifying IDs.
+      return response(1, 0, [1, 0, 0, 0, 0, 0, 0x06, 0xb3, 0x5b, 0x40, 0x8a, 0, 0, 0, 0], this.deviceIndex);
+    }
+    if (featureIndex === 2 && functionId === 0) return response(2, 0, [50, 20, 0], this.deviceIndex);
+    if (featureIndex === 3) {
+      assert.equal(params[0], 0xff, "request must address the current host");
+      if (functionId === 1 && !this.ignoreFnWrite) this.fnInverted = params[1] === 1;
+      return response(3, functionId, [1, Number(this.fnInverted), 1, 1], this.deviceIndex);
+    }
+    return super.reply(featureIndex, functionId, params);
+  }
+}
+
+test("MX Keys is detected directly over Bluetooth and reads battery and host Fn state", async () => {
+  const device = new FakeMxKeys() as unknown as HIDDevice;
+  assert.equal(LogitechKeyboardHidClient.isSupported(device), true);
+  const client = new LogitechKeyboardHidClient(device);
+  const status = await client.readStatus();
+  assert.equal(status.name, "MX Keys");
+  assert.equal(status.connectionType, "Wireless");
+  assert.equal(status.logitech?.productId, 0xb35b);
+  assert.equal(status.logitech?.battery?.percent, 50);
+  assert.equal(status.logitech?.fnInversion, false);
+  await client.close();
+});
+
+test("MX Keys is detected behind a Unifying receiver and changes Fn state for the current host", async () => {
+  const device = new FakeMxKeys();
+  device.productId = 0xc52b;
+  device.deviceIndex = 2;
+  device.collections = [{ ...device.collections[0]!, usagePage: 0xff00, usage: 2 }];
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const status = await client.readStatus();
+  assert.equal(status.name, "MX Keys");
+  assert.equal(status.connectionDetail, "Unifying receiver");
+  assert.deepEqual(status.logitech?.modelIds, [0xb35b, 0x408a]);
+  assert.equal(await client.setFnInversion(true), true);
+  assert.equal(await client.setFnInversion(false), false);
+  const writes = device.writes.filter(packet => packet.featureIndex === 3 && packet.functionId === 1);
+  assert.deepEqual(writes.map(packet => packet.params.slice(0, 3)), [[0xff, 1, 0], [0xff, 0, 0]]);
+  await client.close();
+});
+
+test("MX Keys reports a multi-host Fn write that did not take effect", async () => {
+  const device = new FakeMxKeys();
+  device.ignoreFnWrite = true;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.setFnInversion(true), /did not confirm/);
+  await client.close();
+});
+
+test("MX Keys is identified by its wireless product id on a shared Unifying receiver", async () => {
+  const device = new FakeMxKeys();
+  device.productId = 0xc52b;
+  device.deviceIndex = 2;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice, {
+    slot: 2,
+    productId: 0x408a,
+    longReports: true,
+    open: () => device.open(),
+    async request(_reportId, body) {
+      assert.equal(body[0], 2);
+      return new Uint8Array(device.reply(body[1]!, body[2]! >> 4, [...body.subarray(3)]).buffer);
+    },
+  });
+  const status = await client.readStatus();
+  assert.equal(status.name, "MX Keys");
+  assert.equal(status.logitech?.productId, 0x408a);
+  await client.close();
+});
+
 test("the Logitech client reads identity, battery, report rate and brightness over HID++", async () => {
   const device = new FakeLogitechKeyboard();
   const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
