@@ -65,6 +65,7 @@ export interface ViaMacros {
   macros: number[][];
 }
 
+$(printf '%s' const
 /**
  * Any board running VIA/QMK raw HID (usage page 0xFF60, usage 0x61). Key
  * layout and custom-menu meaning come from a VIA definition, not the board, so
@@ -223,11 +224,12 @@ export class ViaHidClient {
         protocolVersion, layerCount, firmwareVersion, keycodesVersion, layoutOptions, uptimeMs, macroCount, macroBufferSize,
       };
       const name = this.device.productName || "VIA keyboard";
+      const wireless = VIA_RECEIVER_NAME.test(name);
       return {
         brand: "VIA",
         name,
-        connectionType: "Unknown",
-        connectionDetail: "VIA raw HID",
+        connectionType: wireless ? "Wireless" : "Wired",
+        connectionDetail: wireless ? "2.4 GHz receiver" : "USB",
         firmware: [`VIA protocol ${protocolVersion}`, ...(firmwareVersion ? [`Firmware ${firmwareVersion}`] : [])],
         firmwareVersion: firmwareVersion ? String(firmwareVersion) : null,
         layout: null,
