@@ -111,6 +111,18 @@ test("readStatus reports identity and leaves unsupported values null", async () 
     macroBufferSize: 16,
   });
   assert.deepEqual(status.firmware, ["VIA protocol 9", "Firmware 258"]);
+  assert.equal(status.connectionType, "Wired");
+});
+
+test("a receiver is reported as wireless from its product name", async () => {
+  for (const productName of ["2.4G Receiver", "Keyboard Dongle", "Keychron Link", "Wireless Board"]) {
+    const board = new FakeViaBoard();
+    board.productName = productName;
+    assert.equal((await client(board).readStatus()).connectionType, "Wireless", productName);
+  }
+  const board = new FakeViaBoard();
+  board.productName = "Linkin Board";
+  assert.equal((await client(board).readStatus()).connectionType, "Wired");
 });
 
 test("a firmware version of 0 means the maker never set one and is reported as unknown", async () => {
