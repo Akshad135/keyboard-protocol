@@ -65,7 +65,8 @@ export interface ViaMacros {
   macros: number[][];
 }
 
-$(printf '%s' const
+const VIA_RECEIVER_NAME = /receiver|dongle|2\.4 ?g|wireless|\blink\b/i;
+
 /**
  * Any board running VIA/QMK raw HID (usage page 0xFF60, usage 0x61). Key
  * layout and custom-menu meaning come from a VIA definition, not the board, so
