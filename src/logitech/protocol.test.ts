@@ -10,7 +10,13 @@ import {
   LOGITECH_SHORT_REPORT_ID,
   LOGITECH_SOFTWARE_ID,
   decodeLogitechBattery,
+  decodeLogitechBatteryStatus,
   decodeLogitechBatteryVoltage,
+  decodeLogitechFnInversion,
+  decodeLogitechPairingInfo,
+  decodeLogitechDisableKeyMask,
+  decodeLogitechGestureLayout,
+  encodeLogitechDisableKeyMask,
   estimateLogitechBatteryPercent,
   decodeLogitechBrightness,
   decodeLogitechBrightnessInfo,
@@ -192,4 +198,66 @@ test("the keyboard catalog carries no duplicate product ids and marks nothing ve
     assert.equal(product.verified, false);
     assert.ok(product.name.length > 0);
   }
+});
+
+// Replies captured from a K400 Plus (wpid 0x404D) on a C52B Unifying receiver,
+// read with a read-only hidapi probe; parameters start after `[devIx, feat, fn]`.
+const K400_PLUS = {
+  pairingSlot1: [0x20, 0x07, 0x08, 0x40, 0x4d, 0x04, 0x02, 0x01, 0x47, 0x00, 0x00, 0x00],
+  batteryStatus: [0x5a, 0x32, 0x00, 0x00, 0x00, 0x00],
+  newFnInversion: [0x01, 0x01, 0x00, 0x00, 0x00, 0x00],
+  disableKeysCapabilities: 0x1d,
+};
+
+test("captured K400 Plus replies decode to its real state", () => {
+  assert.deepEqual(decodeLogitechPairingInfo(bytes(K400_PLUS.pairingSlot1), 1), { wirelessProductId: 0x404d, kind: 1 });
+  assert.deepEqual(decodeLogitechBatteryStatus(bytes(K400_PLUS.batteryStatus)), { percent: 90, level: "full", status: "discharging" });
+  assert.equal(decodeLogitechFnInversion(bytes(K400_PLUS.newFnInversion)), true);
+  // Caps Lock, Scroll Lock, Insert and Win; this board cannot disable Num Lock.
+  assert.deepEqual(decodeLogitechDisableKeyMask(K400_PLUS.disableKeysCapabilities), ["capsLock", "scrollLock", "insert", "windows"]);
+});
+
+test("0x1000 batteryStatus decodes a percentage and a charging status", () => {
+  assert.deepEqual(decodeLogitechBatteryStatus(bytes([70, 50, 0])), { percent: 70, level: "good", status: "discharging" });
+  assert.deepEqual(decodeLogitechBatteryStatus(bytes([95, 90, 1])), { percent: 95, level: "full", status: "charging" });
+  // A zero level means the firmware does not report a percentage.
+  assert.deepEqual(decodeLogitechBatteryStatus(bytes([0, 0, 0])), { percent: null, level: null, status: "discharging" });
+  assert.equal(decodeLogitechBatteryStatus(bytes([70, 50])), null);
+});
+
+test("0x40A0 Fn inversion reads bit 0 of the first byte", () => {
+  assert.equal(decodeLogitechFnInversion(bytes([0x01, 0, 0])), true);
+  assert.equal(decodeLogitechFnInversion(bytes([0x00, 0x01, 0])), false);
+  assert.equal(decodeLogitechFnInversion(bytes([])), null);
+});
+
+test("Unifying pairing information yields the slot's wpid and kind", () => {
+  const reply = bytes([0x21, 0x11, 0x08, 0x40, 0x4d, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(decodeLogitechPairingInfo(reply, 2), { wirelessProductId: 0x404d, kind: 1 });
+  // A reply for another slot, an empty slot or a short frame is ignored.
+  assert.equal(decodeLogitechPairingInfo(reply, 1), null);
+  assert.equal(decodeLogitechPairingInfo(bytes([0x20, 0, 0, 0, 0, 0, 0, 0]), 1), null);
+  assert.equal(decodeLogitechPairingInfo(bytes([0x20, 0, 0]), 1), null);
+});
+
+test("the K400 family is catalogued by its Unifying wpids", () => {
+  assert.equal(LOGITECH_KEYBOARD_PRODUCTS.get(0x400e)?.name, "K400");
+  assert.equal(LOGITECH_KEYBOARD_PRODUCTS.get(0x4024)?.name, "K400");
+  assert.equal(LOGITECH_KEYBOARD_PRODUCTS.get(0x404d)?.name, "K400 Plus");
+  assert.equal(LOGITECH_KEYBOARD_PRODUCTS.get(0x404d)?.verified, false);
+});
+
+test("0x4521 masks round-trip through key names", () => {
+  assert.deepEqual(decodeLogitechDisableKeyMask(0x1d), ["capsLock", "scrollLock", "insert", "windows"]);
+  assert.equal(encodeLogitechDisableKeyMask(["capsLock", "windows"]), 0x11);
+  assert.deepEqual(decodeLogitechDisableKeyMask(0xe0), []);
+});
+
+test("0x6501 layout assigns enable and parameter indexes in field order", () => {
+  const layout = decodeLogitechGestureLayout([
+    [0x42, 3], [0x22, 4], [0x80, 20], [0xa3, 1], [0x85, 45], [0x82, 44], [0x91, 34], [0x01, 0], [0xa3, 2],
+  ]);
+  assert.deepEqual(layout.params, [{ id: 4, size: 2, index: 0 }]);
+  assert.deepEqual(layout.gestures.map(gesture => [gesture.id, gesture.enableIndex]), [[20, null], [1, 0], [45, 1], [44, null], [34, 2]]);
+  assert.equal(layout.gestures.find(gesture => gesture.id === 34)?.persistent, true);
 });

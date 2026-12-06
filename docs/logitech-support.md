@@ -77,6 +77,68 @@ legacy zones; it advertises `0x8060` report rate, which this driver does not
 implement. No write path was exercised, so the catalog entries stay
 `verified: false`.
 
+### K400 / K400 Plus
+
+The K400 (wpids `0x400E`, `0x4024`) and K400 Plus (`0x404D`) are Unifying
+office keyboards, catalogued from [Solaar's device descriptors](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/descriptors.py)
+rather than G HUB. They have no USB product id of their own, so they are only
+reached through a Unifying receiver (`0xC52B`, `0xC532`). Older firmware may
+not implement `0x0003` deviceInformation; when no slot names a catalogued
+keyboard that way, the driver reads the receiver's HID++ 1.0 pairing register
+(`0x83 0xB5`, sub-address `0x20 + slot - 1`, wpid at bytes 3–4 of the reply)
+and addresses the slot whose wpid is catalogued, as Solaar does.
+
+Battery comes from the original `0x1000` batteryStatus (`[level%, next%,
+status]`, read with fn 0) when neither `0x1004` nor `0x1001` is advertised.
+Fn inversion (`0x40A0`, or `0x40A2` when that is absent) reads bit 0 of fn 0
+and writes `[state]` with fn 1, verified by a read-back. State 1 means the top
+row sends media keys without Fn and F1–F12 need Fn; the K400 Plus reads
+`01 01` (state, then power-on default) after a power cycle. `0x40A3` (K375s-style
+Fn swap with a `0xFF` prefix) is not implemented.
+
+A K400 Plus (wpid `0x404D`, HID++ 4.1) on a `0xC52B` receiver was probed
+read-only and then driven through OpenMouse. It advertises `0x0003`, `0x0005`,
+`0x1000`, `0x1B04`, `0x2005`, `0x40A2`, `0x4100`, `0x4521`, `0x6100`, `0x6501`
+and engineering features. Fn inversion over `0x40A2` was switched in the app
+and the F-row behaviour changed. Further settings follow Solaar's handling:
+
+- `0x4521` keyboardDisableKeys: fn 0 capability mask, fn 1 disabled mask, fn 2
+  writes the mask (bits 1 Caps Lock, 2 Num Lock, 4 Scroll Lock, 8 Insert, 16
+  Win). This board reports `0x1D` (no Num Lock). Writes are read back.
+- `0x6501` gesture2: fn 0 pages eight `[high, low]` fields per call until
+  `high == 0x01`; enable bits are numbered in field order over gestures that
+  can be enabled or default on. Fn 1 `[offset, 1, 0xFF]` reads an enable byte,
+  fn 2 `[offset, 1, mask, value]` (long report) writes one bit. Parameter 4 is
+  the pointer scale factor, big-endian, 256 = normal: fn 7 `[index, 0xFF]`
+  reads it, fn 6 the default, fn 8 `[index, value…, 0xFF]` writes it. Only
+  gesture 34 (Fn+click suppression) is flagged persistent; the other gesture
+  settings are lost when the keyboard powers off.
+
+Only gesture 34 survives a power cycle. Fn inversion and the disabled keys
+are lost as well, though neither feature reports persistence; Logi Options+
+and Solaar keep these settings on the host and write them again after each
+reconnect.
+
+Results on that K400 Plus, Windows 11, through the OpenMouse UI:
+
+| Setting | Result |
+| --- | --- |
+| Fn inversion (`0x40A2`) | Works; lost when the keyboard powers off |
+| Disable keys (`0x4521`) | Works; lost when the keyboard powers off (mask read back as `0x00`) |
+| Pointer speed (`0x6501` parameter 4) | Works; lost when the keyboard powers off |
+| Natural scrolling (gesture 45) | Works; lost when the keyboard powers off |
+| Taps (gestures 1, 2, 10, 30) | Bits change and read back, no effect. The firmware does not flag them `showInUi`; tapping follows gesture 34 instead |
+| Edge swipes (64, 65, 67), pinch zoom (84) | Bits change and read back, no visible effect. Flagged `showInUi`, but these are Windows 8 charm gestures |
+
+The status reports every switchable gesture with its `showInUi` flag; the
+OpenMouse panel offers natural scrolling, the two scroll axes and gesture 34
+only. Battery was read at 90% over `0x1000`.
+- `0x1B04` lists 20 controls, all in group 0 with no remap targets, so there is
+  no firmware remap. Logi Options+ reassigns those keys by diverting them to
+  host software, which a web page cannot keep running.
+- `0x2005` (swap button cancel) and `0x6100` (raw touchpad reports) have no
+  setting here.
+
 ## Transport
 
 HID++ 2.0 rides on usage page `0xFF00` (USB) or `0xFF43` (Bluetooth). Requests
@@ -95,6 +157,9 @@ transport.
 | --- | --- | --- | --- |
 | Identity | `0x0003` | `getDeviceInfo`, `getFwInfo`, `getSerialNumber` | Unit id, transport bits, model ids, firmware version, serial when advertised. |
 | Battery | `0x1004` | `getBatteryCapabilities`, `getBatteryInfo` | Percentage only when the gauge capability is set; otherwise the coarse level. |
+| Battery (legacy) | `0x1001`, `0x1000` | `getBatteryVoltage`, `getBatteryLevelStatus` | Voltage curve for `0x1001`; reported percentage and charge status for `0x1000` (K400 family). |
+| Fn inversion | `0x40A0`, `0x40A2` | `getFnInversion`, `setFnInversion` | Reads and toggles whether F1–F12 or the media keys are the default, with read-back. |
+| Unifying pairing | Receiver register `0xB5` | HID++ 1.0 long register read | Names a paired keyboard by wpid when it lacks `0x0003`. |
 | Polling rate | `0x8061` | `getActualReportRateList`, `getReportRate`, `setReportRate` | Reads the advertised mask, writes a discriminant and verifies the read-back. |
 | Brightness and illumination | `0x8040` | functions 0–4 | Reads the range and current brightness; writes big-endian brightness and verifies it. When the illumination capability is advertised, reads and toggles backlight power independently, with read-back. |
 | Receiver | HID++ pairing slots 1–6 | Root `getFeature` + `0x0003` device information | Probes each slot, matches the reported model ids against the keyboard catalog, and addresses that device index. |

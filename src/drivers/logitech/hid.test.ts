@@ -916,3 +916,265 @@ test("closing a receiver endpoint discards a late feature lookup before it can s
   await result;
   assert.deepEqual(requests, [0]);
 });
+
+/**
+ * A Unifying receiver with one K400-family keyboard that, like the older
+ * firmware, does not implement 0x0003 deviceInformation. Only the receiver's
+ * HID++ 1.0 pairing register can name it.
+ */
+class FakeUnifyingK400 {
+  vendorId = LOGITECH_VENDOR_ID;
+  productId = 0xc52b;
+  productName = "USB Receiver";
+  opened = false;
+  slot = 2;
+  wpid = 0x404d;
+  fnFeature: 0x40a0 | 0x40a2 | null = 0x40a0;
+  fnInverted = false;
+  ignoreFnWrite = false;
+  battery = [70, 50, 0];
+  supportsSettings = true;
+  disableCapabilities = 0x1d;
+  disabledMask = 0x00;
+  // 0x6501 fn 0 fields as read from a K400 Plus (firmware on wpid 0x404d).
+  gestureFields: [number, number][] = [
+    [0x42, 3], [0x41, 1], [0x41, 2], [0x04, 0], [0x22, 4], [0x80, 20], [0x8c, 33], [0xa3, 1],
+    [0xa3, 2], [0xa1, 30], [0xa3, 10], [0x41, 5], [0x82, 44], [0x85, 45], [0xad, 42], [0xad, 43],
+    [0x8f, 64], [0x8f, 65], [0x8f, 67], [0x42, 4], [0xaf, 84], [0x91, 34], [0x82, 85], [0x82, 100],
+    [0x01, 0],
+  ];
+  gestureBitmap = [0x6f, 0x00];
+  pointerScale = 256;
+  /** Keyboard requests to ignore after the slot is named, as a dozing keyboard does. */
+  dropAfterPairing = 0;
+  private paired = false;
+  collections = [
+    { usagePage: 0xff00, usage: 1, inputReports: [], outputReports: [], featureReports: [], children: [] },
+    { usagePage: 0xff00, usage: 2, inputReports: [], outputReports: [], featureReports: [], children: [] },
+  ];
+  writes: { deviceIndex: number; featureIndex: number; functionByte: number; params: number[] }[] = [];
+  private listeners = new Set<(event: HIDInputReportEvent) => void>();
+
+  async open(): Promise<void> { this.opened = true; }
+  async close(): Promise<void> { this.opened = false; }
+  addEventListener(_type: "inputreport", listener: (event: HIDInputReportEvent) => void): void { this.listeners.add(listener); }
+  removeEventListener(_type: "inputreport", listener: (event: HIDInputReportEvent) => void): void { this.listeners.delete(listener); }
+
+  private emit(bytes: readonly number[]): void {
+    const data = new Uint8Array(19);
+    data.set(bytes);
+    const event = { reportId: LOGITECH_LONG_REPORT_ID, data: new DataView(data.buffer), device: this } as unknown as HIDInputReportEvent;
+    for (const listener of this.listeners) listener(event);
+  }
+
+  async sendReport(_reportId: number, source: BufferSource): Promise<void> {
+    const data = source instanceof ArrayBuffer
+      ? new Uint8Array(source)
+      : new Uint8Array(source.buffer, source.byteOffset, source.byteLength);
+    const [deviceIndex = 0, featureIndex = 0, functionByte = 0] = data;
+    const params = [...data.slice(3)];
+    this.writes.push({ deviceIndex, featureIndex, functionByte, params });
+    if (deviceIndex === 0xff && featureIndex === 0x83 && functionByte === 0xb5) {
+      const sub = params[0] ?? 0;
+      if (this.wpid !== null && sub === 0x20 + this.slot - 1) {
+        this.emit([0xff, 0x83, 0xb5, sub, 0x11, 0x08, this.wpid >> 8, this.wpid & 0xff, 0x00, 0x00, 0x01]);
+        this.paired = true;
+      } else {
+        this.emit([0xff, 0x8f, 0x83, 0xb5, 0x02]);
+      }
+      return;
+    }
+    if (deviceIndex !== this.slot) {
+      // HID++ 1.0 "unknown device" from the receiver.
+      this.emit([deviceIndex, 0x8f, featureIndex, functionByte, 0x08]);
+      return;
+    }
+    if (this.paired && this.dropAfterPairing > 0) {
+      this.dropAfterPairing -= 1;
+      return;
+    }
+    const functionId = functionByte >> 4;
+    const reply = (index: number, values: readonly number[]) => this.emit([this.slot, index, functionByte, ...values]);
+    if (featureIndex === 0 && functionId === 0) {
+      const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+      const index = featureId === 0x1000 ? 2 : featureId === this.fnFeature ? 3
+        : this.supportsSettings && featureId === 0x4521 ? 4 : this.supportsSettings && featureId === 0x6501 ? 5 : 0;
+      reply(0, [index, 0x00, 0x00]);
+      return;
+    }
+    if (featureIndex === 4) {
+      if (functionId === 0) { reply(4, [this.disableCapabilities]); return; }
+      if (functionId === 1) { reply(4, [this.disabledMask]); return; }
+      if (functionId === 2) { this.disabledMask = (params[0] ?? 0) & this.disableCapabilities; reply(4, []); return; }
+    }
+    if (featureIndex === 5) {
+      if (functionId === 0) {
+        const start = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
+        const page = this.gestureFields.slice(start, start + 8);
+        while (page.length < 8) page.push([0x01, 0x00]);
+        reply(5, page.flat());
+        return;
+      }
+      if (functionId === 1) { reply(5, [this.gestureBitmap[params[0] ?? 0] ?? 0]); return; }
+      if (functionId === 2) {
+        const [offset = 0, , mask = 0, value = 0] = params;
+        this.gestureBitmap[offset] = ((this.gestureBitmap[offset] ?? 0) & ~mask) | (value & mask);
+        reply(5, []);
+        return;
+      }
+      if (functionId === 6) { reply(5, [0x01, 0x00]); return; }
+      if (functionId === 7) { reply(5, [this.pointerScale >> 8, this.pointerScale & 0xff]); return; }
+      if (functionId === 8) {
+        if ((params[3] ?? 0) === 0xff) this.pointerScale = ((params[1] ?? 0) << 8) | (params[2] ?? 0);
+        reply(5, []);
+        return;
+      }
+    }
+    if (featureIndex === 2 && functionId === 0) { reply(2, this.battery); return; }
+    if (featureIndex === 3 && functionId === 0) { reply(3, [Number(this.fnInverted)]); return; }
+    if (featureIndex === 3 && functionId === 1) {
+      if (!this.ignoreFnWrite) this.fnInverted = ((params[0] ?? 0) & 1) === 1;
+      reply(3, []);
+      return;
+    }
+    // HID++ 2.0 "invalid function" for anything else.
+    this.emit([this.slot, 0xff, featureIndex, functionByte, 0x07]);
+  }
+
+  async sendFeatureReport(): Promise<void> { throw new Error("not used"); }
+  async receiveFeatureReport(): Promise<DataView> { throw new Error("not used"); }
+}
+
+test("a K400 Plus without 0x0003 is found through the Unifying pairing register", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const status = await client.readStatus();
+  assert.equal(status.name, "K400 Plus");
+  assert.equal(status.connectionDetail, "Unifying receiver");
+  assert.equal(status.logitech?.productId, 0x404d);
+  assert.equal(status.logitech?.receiverProductId, 0xc52b);
+  assert.deepEqual(status.logitech?.battery, { percent: 70, level: "good", status: "discharging" });
+  assert.equal(status.logitech?.fnInversion, false);
+  assert.match(status.ui?.statusNote ?? "", /Solaar's device descriptors/);
+  // The keyboard slot, not the receiver, answers the HID++ 2.0 requests.
+  assert.ok(device.writes.some(write => write.deviceIndex === 2 && write.featureIndex === 2));
+});
+
+test("Fn inversion is written and confirmed by a read-back", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.equal(await client.setFnInversion(true), true);
+  assert.equal(device.fnInverted, true);
+  assert.deepEqual(device.writes.find(write => write.featureIndex === 3 && write.functionByte >> 4 === 1)?.params.slice(0, 1), [1]);
+  assert.equal(await client.setFnInversion(false), false);
+});
+
+test("the newer 0x40A2 Fn inversion is used when 0x40A0 is absent", async () => {
+  const device = new FakeUnifyingK400();
+  device.fnFeature = 0x40a2;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.equal((await client.readStatus()).logitech?.fnInversion, false);
+  assert.equal(await client.setFnInversion(true), true);
+});
+
+test("an Fn inversion the keyboard does not apply is reported, and a missing feature refuses to write", async () => {
+  const device = new FakeUnifyingK400();
+  device.ignoreFnWrite = true;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.setFnInversion(true), /did not confirm/);
+
+  const bare = new FakeUnifyingK400();
+  bare.fnFeature = null;
+  const bareClient = new LogitechKeyboardHidClient(bare as unknown as HIDDevice);
+  assert.equal((await bareClient.readStatus()).logitech?.fnInversion, null);
+  await assert.rejects(bareClient.setFnInversion(true), /does not expose an Fn-inversion feature/);
+  assert.ok(!bare.writes.some(write => write.featureIndex === 3));
+});
+
+test("a Unifying receiver with only an unknown wpid paired has no supported keyboard", async () => {
+  const device = new FakeUnifyingK400();
+  device.wpid = 0x4051; // Not a catalogued keyboard.
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.readStatus(), /no supported keyboard paired/);
+});
+
+test("K400 Plus status lists disableable keys and the switchable touchpad gestures", async () => {
+  const device = new FakeUnifyingK400();
+  device.disabledMask = 0x10;
+  const status = await new LogitechKeyboardHidClient(device as unknown as HIDDevice).readStatus();
+  assert.deepEqual(status.logitech?.disabledKeys, { supported: ["capsLock", "scrollLock", "insert", "windows"], disabled: ["windows"] });
+  const gestures = status.logitech?.touchpad?.gestures ?? [];
+  // Twelve gestures can be switched; fixed ones (tracking, tap group, raw data) are left out.
+  assert.deepEqual(gestures.map(gesture => gesture.id), [1, 2, 30, 10, 45, 42, 43, 64, 65, 67, 84, 34]);
+  const enabled = Object.fromEntries(gestures.map(gesture => [gesture.id, gesture.enabled]));
+  // Bitmap 0x6f: taps, drag, double tap and both two-finger scrolls on; natural scrolling off.
+  assert.equal(enabled[1], true);
+  assert.equal(enabled[45], false);
+  assert.equal(enabled[43], true);
+  assert.equal(enabled[84], false);
+  assert.equal(gestures.find(gesture => gesture.id === 34)?.persistent, true);
+  // The firmware flags scrolling, edge swipes and zoom for a settings UI, but not the taps.
+  assert.deepEqual(gestures.filter(gesture => gesture.showInUi).map(gesture => gesture.id), [45, 42, 43, 64, 65, 67, 84]);
+  assert.deepEqual(status.logitech?.touchpad?.pointerSpeed, { value: 256, defaultValue: 256, min: 0x2e, max: 0x1ff });
+});
+
+test("disabled keys are written as one mask and confirmed; unsupported keys are refused", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.deepEqual((await client.setDisabledKeys(["capsLock", "windows"])).disabled, ["capsLock", "windows"]);
+  assert.equal(device.disabledMask, 0x11);
+  await assert.rejects(client.setDisabledKeys(["numLock"]), /cannot disable: numLock/);
+  assert.equal(device.disabledMask, 0x11);
+});
+
+test("a gesture change writes [offset, 1, mask, value] in a long report and reads the bit back", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  // Natural scrolling is enable index 4; zoom is index 10 (byte 1, bit 2).
+  assert.equal(await client.setGesture(45, true), true);
+  assert.equal(device.gestureBitmap[0], 0x7f);
+  assert.equal(await client.setGesture(84, true), true);
+  assert.equal(device.gestureBitmap[1], 0x04);
+  assert.equal(await client.setGesture(1, false), false);
+  assert.equal(device.gestureBitmap[0], 0x7e);
+  const write = device.writes.find(entry => entry.featureIndex === 5 && entry.functionByte >> 4 === 2);
+  assert.deepEqual(write?.params.slice(0, 4), [0, 1, 0x10, 0x10]);
+  // A gesture the firmware does not let the host switch is refused.
+  await assert.rejects(client.setGesture(20, true), /does not let gesture 20 be switched/);
+});
+
+test("pointer speed is written big-endian with the 0xFF terminator and range-checked", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  assert.equal(await client.setPointerSpeed(384), 384);
+  assert.equal(device.pointerScale, 384);
+  const write = device.writes.find(entry => entry.featureIndex === 5 && entry.functionByte >> 4 === 8);
+  assert.deepEqual(write?.params.slice(0, 4), [0, 0x01, 0x80, 0xff]);
+  await assert.rejects(client.setPointerSpeed(0x200), RangeError);
+  await assert.rejects(client.setPointerSpeed(10), RangeError);
+});
+
+test("keyboards without 0x4521 or 0x6501 report neither setting", async () => {
+  const device = new FakeUnifyingK400();
+  device.supportsSettings = false;
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const status = await client.readStatus();
+  assert.equal(status.logitech?.disabledKeys, null);
+  assert.equal(status.logitech?.touchpad, null);
+  await assert.rejects(client.setDisabledKeys([]), /does not expose a disable-keys feature/);
+  await assert.rejects(client.setPointerSpeed(256), /does not expose a pointer-speed setting/);
+});
+
+test("a keyboard dozing behind a direct Unifying receiver gets one identity retry", async () => {
+  const device = new FakeUnifyingK400();
+  // The first keyboard request after the slot is named goes unanswered.
+  device.dropAfterPairing = 1;
+  const status = await new LogitechKeyboardHidClient(device as unknown as HIDDevice).readStatus();
+  assert.equal(status.name, "K400 Plus");
+  assert.equal(status.logitech?.fnInversion, false);
+
+  // Two missed identity reads in a row still fail instead of retrying forever.
+  const asleep = new FakeUnifyingK400();
+  asleep.dropAfterPairing = 2;
+  await assert.rejects(new LogitechKeyboardHidClient(asleep as unknown as HIDDevice).readStatus(), { name: "TimeoutError" });
+});

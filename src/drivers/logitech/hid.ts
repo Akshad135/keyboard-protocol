@@ -11,8 +11,23 @@ import {
   LOGITECH_RECEIVER_PRODUCTS,
   LOGITECH_SHORT_REPORT_ID,
   LOGITECH_VENDOR_ID,
+  LOGITECH_GET_LONG_REGISTER,
+  LOGITECH_RECEIVER_PAIRING_REGISTER,
   decodeLogitechBattery,
+  decodeLogitechBatteryStatus,
   decodeLogitechBatteryVoltage,
+  decodeLogitechFnInversion,
+  decodeLogitechPairingInfo,
+  decodeLogitechDisableKeyMask,
+  decodeLogitechGestureLayout,
+  encodeLogitechDisableKeyMask,
+  LOGITECH_GESTURE_PARAM_SCALE,
+  LOGITECH_POINTER_SCALE_MAX,
+  LOGITECH_POINTER_SCALE_MIN,
+  type LogitechDisableKey,
+  type LogitechDisabledKeys,
+  type LogitechGestureLayout,
+  type LogitechTouchpadState,
   decodeLogitechBrightness,
   decodeLogitechBrightnessInfo,
   decodeLogitechDeviceInformation,
@@ -73,6 +88,7 @@ const RGB_BOOT_EFFECT = 1;
 const RGB_HOST_CONTROL = 3;
 const RGB_ACTIVITY_EVENTS = 6;
 const RGB_EDIT_PREVIEW_MS = 5000;
+const UNIFYING_RECEIVERS = new Set([0xc52b, 0xc532]);
 
 function rgbChannels(color: LogitechRgbColor): number[] {
   const values = [color.red, color.green, color.blue];
@@ -171,6 +187,7 @@ export class LogitechKeyboardHidClient {
   private deviceIndex = LOGITECH_DIRECT_DEVICE_INDEX;
   private readonly featureIndexes = new Map<number, number>();
   private gameModeKeys: Pick<LogitechGameModeState, "controls" | "layoutCode"> | null = null;
+  private gestureLayout: LogitechGestureLayout | null = null;
   private longReports = false;
   private keyboardProductId: number | null = null;
   private receiver = false;
@@ -302,6 +319,7 @@ export class LogitechKeyboardHidClient {
   async close(): Promise<void> {
     this.session += 1;
     this.gameModeKeys = null;
+    this.gestureLayout = null;
     const pending = this.pending;
     this.pending = null;
     if (pending) {
@@ -416,7 +434,37 @@ export class LogitechKeyboardHidClient {
         // Empty slot or a device that does not answer HID++.
       }
     }
+    if (UNIFYING_RECEIVERS.has(this.device.productId) && await this.resolveUnifyingPairing()) return;
+    this.deviceIndex = LOGITECH_DIRECT_DEVICE_INDEX;
     throw new Error("The Logitech receiver has no supported keyboard paired.");
+  }
+
+  /**
+   * Older Unifying keyboards (K400 family) may not implement `0x0003`
+   * deviceInformation, so their slot cannot be named from HID++ 2.0 alone.
+   * The receiver's own HID++ 1.0 pairing register still reports each slot's
+   * wireless product id and device kind, as Solaar reads it.
+   */
+  private async resolveUnifyingPairing(): Promise<boolean> {
+    for (let slot = 1; slot <= 6; slot += 1) {
+      this.deviceIndex = LOGITECH_DIRECT_DEVICE_INDEX;
+      try {
+        // `(0x0B << 4) | software id 5` is the register address byte 0xB5.
+        const params = await this.rawRequest(
+          LOGITECH_GET_LONG_REGISTER, LOGITECH_RECEIVER_PAIRING_REGISTER >> 4, [0x20 + slot - 1, 0x00, 0x00], 350, false,
+        );
+        const pairing = decodeLogitechPairingInfo(params, slot);
+        // The wpid alone names the model; the kind nibble is not needed to match.
+        if (!pairing || !LOGITECH_KEYBOARD_PRODUCTS.has(pairing.wirelessProductId)) continue;
+        this.deviceIndex = slot;
+        this.keyboardProductId = pairing.wirelessProductId;
+        this.indexResolved = true;
+        return true;
+      } catch {
+        // Empty pairing slot: the receiver answers with a HID++ 1.0 error.
+      }
+    }
+    return false;
   }
 
   private async getFeature(featureId: number): Promise<number> {
@@ -438,8 +486,9 @@ export class LogitechKeyboardHidClient {
     };
     const { index, params } = await readInfo().catch(error => {
       // The radio link can still be coming up during either mandatory read.
-      // Retry only while reading this identity over a shared receiver.
-      if (!this.endpoint || !(error instanceof Error) || error.name !== "TimeoutError") throw error;
+      // Retry only while reading this identity through a receiver, shared or
+      // direct: a dozing Unifying keyboard (K400 Plus) misses the first read.
+      if (!(this.endpoint || this.receiver) || !(error instanceof Error) || error.name !== "TimeoutError") throw error;
       return readInfo();
     });
     if (!params) return { device: { entityCount: 0, unitId: "", transport: [], modelIds: [], extendedModelId: 0, serialNumber: false }, firmware: null, serial: null };
@@ -469,8 +518,172 @@ export class LogitechKeyboardHidClient {
     }
     // Older boards (G915 and siblings) expose only the voltage feature.
     const voltageIndex = await this.getFeature(LOGITECH_FEATURE.batteryVoltage);
-    if (!voltageIndex) return null;
-    return decodeLogitechBatteryVoltage(await this.request(voltageIndex, 0x00, [0x00, 0x00, 0x00]));
+    if (voltageIndex) return decodeLogitechBatteryVoltage(await this.request(voltageIndex, 0x00, [0x00, 0x00, 0x00]));
+    // Unifying office keyboards (K400 family) report the original batteryStatus.
+    const statusIndex = await this.getFeature(LOGITECH_FEATURE.batteryStatus);
+    if (!statusIndex) return null;
+    return decodeLogitechBatteryStatus(await this.request(statusIndex, 0x00, [0x00, 0x00, 0x00]));
+  }
+
+  /** The advertised Fn-inversion feature index, preferring the original `0x40A0`. */
+  private async fnInversionIndex(): Promise<number> {
+    return (await this.getFeature(LOGITECH_FEATURE.fnInversion))
+      || this.getFeature(LOGITECH_FEATURE.newFnInversion);
+  }
+
+  private async readFnInversion(): Promise<boolean | null> {
+    const index = await this.fnInversionIndex();
+    if (!index) return null;
+    return decodeLogitechFnInversion(await this.request(index, 0x00, [0x00, 0x00, 0x00]));
+  }
+
+  private async readDisabledKeys(): Promise<LogitechDisabledKeys | null> {
+    const index = await this.getFeature(LOGITECH_FEATURE.disableKeys);
+    if (!index) return null;
+    const [capabilities = 0] = await this.request(index, 0x00, [0x00, 0x00, 0x00]);
+    const [disabled = 0] = await this.request(index, 0x01, [0x00, 0x00, 0x00]);
+    return { supported: decodeLogitechDisableKeyMask(capabilities), disabled: decodeLogitechDisableKeyMask(disabled & capabilities) };
+  }
+
+  /** Replace the set of disabled keys (`0x4521` fn 2) and confirm it with a read-back. */
+  setDisabledKeys(keys: readonly LogitechDisableKey[]): Promise<LogitechDisabledKeys> {
+    return this.serialized(async () => {
+      await this.open();
+      const current = await this.readDisabledKeys();
+      if (!current) throw new Error("This Logitech keyboard does not expose a disable-keys feature.");
+      const unsupported = keys.filter(key => !current.supported.includes(key));
+      if (unsupported.length) throw new RangeError(`This keyboard cannot disable: ${unsupported.join(", ")}.`);
+      const mask = encodeLogitechDisableKeyMask(keys);
+      await this.request(await this.getFeature(LOGITECH_FEATURE.disableKeys), 0x02, [mask, 0x00, 0x00]);
+      const confirmed = await this.readDisabledKeys();
+      if (!confirmed || encodeLogitechDisableKeyMask(confirmed.disabled) !== mask) {
+        throw new Error("The Logitech keyboard did not confirm the disabled keys.");
+      }
+      return confirmed;
+    });
+  }
+
+  /** Enumerate `0x6501` fields eight at a time until the end marker. */
+  private async readGestureLayout(index: number): Promise<LogitechGestureLayout> {
+    if (this.gestureLayout) return this.gestureLayout;
+    const fields: (readonly [number, number])[] = [];
+    // A generous bound: real devices list a few dozen fields.
+    for (let start = 0; start < 256; start += 8) {
+      const page = await this.requestMode(index, 0x00, [start >> 8, start & 0xff], true);
+      let ended = false;
+      for (let offset = 0; offset < 8; offset += 1) {
+        const high = page[offset * 2] ?? 0x01;
+        const low = page[offset * 2 + 1] ?? 0x00;
+        fields.push([high, low]);
+        if (high === 0x01) {
+          ended = true;
+          break;
+        }
+      }
+      if (ended) break;
+    }
+    this.gestureLayout = decodeLogitechGestureLayout(fields);
+    return this.gestureLayout;
+  }
+
+  /** Read one enable-bitmap byte (`0x6501` fn 1 `[offset, count, mask]`). */
+  private async readGestureEnableByte(index: number, offset: number): Promise<number> {
+    const [value = 0] = await this.request(index, 0x01, [offset, 0x01, 0xff]);
+    return value;
+  }
+
+  private async readGestureParam(index: number, paramIndex: number, size: number, functionId: 0x06 | 0x07): Promise<number> {
+    const params = await this.requestMode(index, functionId, [paramIndex, 0xff], true);
+    let value = 0;
+    for (let byte = 0; byte < size; byte += 1) value = (value << 8) | (params[byte] ?? 0);
+    return value;
+  }
+
+  private async readTouchpad(): Promise<LogitechTouchpadState | null> {
+    const index = await this.getFeature(LOGITECH_FEATURE.gesture2);
+    if (!index) return null;
+    const layout = await this.readGestureLayout(index);
+    const bytes = new Map<number, number>();
+    const gestures = [];
+    for (const gesture of layout.gestures) {
+      // Only gestures the host may switch; fixed ones are not settings.
+      if (gesture.enableIndex === null || !gesture.canEnable) continue;
+      const offset = gesture.enableIndex >> 3;
+      if (!bytes.has(offset)) bytes.set(offset, await this.readGestureEnableByte(index, offset));
+      gestures.push({
+        id: gesture.id,
+        enabled: ((bytes.get(offset) ?? 0) & (1 << (gesture.enableIndex & 7))) !== 0,
+        canEnable: gesture.canEnable,
+        showInUi: gesture.showInUi,
+        defaultEnabled: gesture.defaultEnabled,
+        persistent: gesture.persistent,
+      });
+    }
+    const scale = layout.params.find(param => param.id === LOGITECH_GESTURE_PARAM_SCALE);
+    const pointerSpeed = scale
+      ? {
+        value: await this.readGestureParam(index, scale.index, scale.size, 0x07),
+        defaultValue: await this.readGestureParam(index, scale.index, scale.size, 0x06).catch(() => null),
+        min: LOGITECH_POINTER_SCALE_MIN,
+        max: LOGITECH_POINTER_SCALE_MAX,
+      }
+      : null;
+    return { gestures, pointerSpeed };
+  }
+
+  /** Enable or disable one touchpad gesture (`0x6501` fn 2), verified by a read-back. */
+  setGesture(id: number, enabled: boolean): Promise<boolean> {
+    return this.serialized(async () => {
+      await this.open();
+      const index = await this.getFeature(LOGITECH_FEATURE.gesture2);
+      if (!index) throw new Error("This Logitech keyboard does not expose touchpad gestures.");
+      const gesture = (await this.readGestureLayout(index)).gestures.find(entry => entry.id === id);
+      if (!gesture || !gesture.canEnable || gesture.enableIndex === null) {
+        throw new RangeError(`This keyboard does not let gesture ${id} be switched.`);
+      }
+      const offset = gesture.enableIndex >> 3;
+      const mask = 1 << (gesture.enableIndex & 7);
+      // `[offset, count, mask, value]` is four bytes, so it needs a long report.
+      await this.requestMode(index, 0x02, [offset, 0x01, mask, enabled ? mask : 0x00], true);
+      const confirmed = ((await this.readGestureEnableByte(index, offset)) & mask) !== 0;
+      if (confirmed !== enabled) throw new Error("The Logitech keyboard did not confirm the gesture change.");
+      return confirmed;
+    });
+  }
+
+  /** Set the touchpad pointer scale factor (`0x6501` fn 8), verified by a read-back. */
+  setPointerSpeed(value: number): Promise<number> {
+    return this.serialized(async () => {
+      await this.open();
+      if (!Number.isInteger(value) || value < LOGITECH_POINTER_SCALE_MIN || value > LOGITECH_POINTER_SCALE_MAX) {
+        throw new RangeError(`Pointer speed must be a whole number from ${LOGITECH_POINTER_SCALE_MIN} to ${LOGITECH_POINTER_SCALE_MAX}.`);
+      }
+      const index = await this.getFeature(LOGITECH_FEATURE.gesture2);
+      const scale = index ? (await this.readGestureLayout(index)).params.find(param => param.id === LOGITECH_GESTURE_PARAM_SCALE) : undefined;
+      if (!index || !scale) throw new Error("This Logitech keyboard does not expose a pointer-speed setting.");
+      const bytes: number[] = [];
+      for (let byte = scale.size - 1; byte >= 0; byte -= 1) bytes.push((value >> (byte * 8)) & 0xff);
+      await this.requestMode(index, 0x08, [scale.index, ...bytes, 0xff], true);
+      const confirmed = await this.readGestureParam(index, scale.index, scale.size, 0x07);
+      if (confirmed !== value) throw new Error("The Logitech keyboard did not confirm the pointer-speed change.");
+      return confirmed;
+    });
+  }
+
+  /**
+   * Make F1–F12 the default (`true`) or the media keys (`false`). Writes
+   * `setFnInversion` and confirms the change with a read-back.
+   */
+  setFnInversion(inverted: boolean): Promise<boolean> {
+    return this.serialized(async () => {
+      await this.open();
+      const index = await this.fnInversionIndex();
+      if (!index) throw new Error("This Logitech keyboard does not expose an Fn-inversion feature.");
+      await this.request(index, 0x01, [inverted ? 0x01 : 0x00, 0x00, 0x00]);
+      const confirmed = await this.readFnInversion();
+      if (confirmed !== inverted) throw new Error("The Logitech keyboard did not confirm the Fn-inversion change.");
+      return confirmed;
+    });
   }
 
   private async readPollingRate(): Promise<{ hz: number | null; supported: number[] }> {
@@ -1431,6 +1644,7 @@ export class LogitechKeyboardHidClient {
       if (refreshFeatures) {
         this.featureIndexes.clear();
         this.gameModeKeys = null;
+        this.gestureLayout = null;
       }
       const { device, firmware, serial } = await this.readDeviceInformation();
       if (this.rgbHost?.releasePending) await this.releaseRgbHost().catch(() => undefined);
@@ -1440,6 +1654,9 @@ export class LogitechKeyboardHidClient {
       const analog = await this.readAnalog().catch(() => null);
       const lighting = await this.readLightingZones().catch(() => null);
       const gameMode = await this.readGameModeRaw().catch(() => null);
+      const fnInversion = await this.readFnInversion().catch(() => null);
+      const disabledKeys = await this.readDisabledKeys().catch(() => null);
+      const touchpad = await this.readTouchpad().catch(() => null);
       const onboardMemory = this.isG915XTklLightspeed() && Boolean(await this.getFeature(RGB_PROFILE_MANAGEMENT).catch(() => 0));
       const productId = this.keyboardProductId ?? this.device.productId;
       const product = LOGITECH_KEYBOARD_PRODUCTS.get(productId);
@@ -1467,9 +1684,13 @@ export class LogitechKeyboardHidClient {
         controls: null,
         gameMode,
         onboardMemory,
+        fnInversion,
+        disabledKeys,
+        touchpad,
         wireless,
         verified: product.verified,
       };
+      const receiverName = this.receiver ? LOGITECH_RECEIVER_PRODUCTS.get(this.device.productId) : undefined;
       return {
         brand: "Logitech",
         name: product.name,
@@ -1477,10 +1698,10 @@ export class LogitechKeyboardHidClient {
           family: "logitech",
           settingsReady: false,
           defaultDisplayName: product.name,
-          statusNote: product.verified ? undefined : "HID++ support is transcribed from Logitech's public documentation and G HUB's catalog; this model has not been tested through OpenMouse.",
+          statusNote: product.verified ? undefined : `HID++ support is transcribed from Logitech's public documentation and ${product.source ?? "G HUB's catalog"}; this model has not been tested through OpenMouse.`,
         },
         connectionType: wireless ? "Wireless" : "Wired",
-        connectionDetail: wireless ? "LIGHTSPEED / Bluetooth" : "USB",
+        connectionDetail: wireless ? (receiverName === "Unifying receiver" ? receiverName : "LIGHTSPEED / Bluetooth") : "USB",
         firmware: lines,
         firmwareVersion: firmware,
         layout: null,

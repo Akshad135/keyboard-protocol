@@ -29,12 +29,17 @@ export const LOGITECH_FEATURE = {
   featureSet: 0x0001,
   deviceInformation: 0x0003,
   deviceName: 0x0005,
+  batteryStatus: 0x1000,
   batteryVoltage: 0x1001,
   unifiedBattery: 0x1004,
+  fnInversion: 0x40a0,
+  newFnInversion: 0x40a2,
   reprogControls: 0x1b04,
   analogKeys: 0x1b08,
   controlList: 0x1b10,
+  disableKeys: 0x4521,
   disableControls: 0x4523,
+  gesture2: 0x6501,
   keyboardLayout: 0x4540,
   brightnessControl: 0x8040,
   colorLedEffects: 0x8070,
@@ -61,6 +66,8 @@ export interface LogitechKeyboardProduct {
   wireless: boolean;
   /** False until the model is exercised through this package on hardware. */
   verified: boolean;
+  /** Where the model's ids and features come from, when not G HUB's catalog. */
+  source?: string;
 }
 
 /**
@@ -68,6 +75,8 @@ export interface LogitechKeyboardProduct {
  * identified RAPID PIDs. Bluetooth (`b3xx`) and regional (`40xx`) SKUs share
  * the name with their wired (`c3xx`) sibling.
  */
+const SOLAAR_SOURCE = "Solaar's device descriptors";
+
 export const LOGITECH_KEYBOARD_PRODUCTS: ReadonlyMap<number, LogitechKeyboardProduct> = new Map([
   [0xc351, { name: "PRO X 60", wireless: true, verified: false }],
   [0xb37b, { name: "PRO X 60", wireless: true, verified: false }],
@@ -100,6 +109,15 @@ export const LOGITECH_KEYBOARD_PRODUCTS: ReadonlyMap<number, LogitechKeyboardPro
   [0xc357, { name: "G915 X LIGHTSPEED TKL", wireless: true, verified: false }],
   [0xb38b, { name: "G915 X LIGHTSPEED TKL", wireless: true, verified: false }],
   [0x40b6, { name: "G915 X LIGHTSPEED TKL", wireless: true, verified: false }],
+  // Unifying-only office keyboards. These are wireless product ids (wpid) as
+  // listed in Solaar's device descriptors, not G HUB rows: the keyboard has no
+  // USB product id of its own and is only reachable behind a Unifying receiver.
+  [0x400e, { name: "K400", wireless: true, verified: false, source: SOLAAR_SOURCE }],
+  [0x4024, { name: "K400", wireless: true, verified: false, source: SOLAAR_SOURCE }],
+  // Fn inversion, disable keys, pointer speed and natural scrolling were
+  // exercised on hardware through this package (C52B receiver); `verified`
+  // stays false like the rest of the catalog until maintainers flip it.
+  [0x404d, { name: "K400 Plus", wireless: true, verified: false, source: SOLAAR_SOURCE }],
 ]);
 
 export const LOGITECH_KEYBOARD_PRODUCT_IDS: readonly number[] = [...LOGITECH_KEYBOARD_PRODUCTS.keys()];
@@ -361,6 +379,201 @@ export function decodeLogitechBatteryVoltage(params: Uint8Array): LogitechBatter
   const level: LogitechBattery["level"] =
     (flags & 0x20) !== 0 ? "critical" : percent >= 90 ? "full" : percent >= 50 ? "good" : percent >= 20 ? "low" : "critical";
   return { percent, level, status, voltageMv };
+}
+
+/**
+ * `0x1000` batteryStatus `getBatteryLevelStatus` reply:
+ * `[dischargeLevel%, nextLevel%, status]`. A zero level means the firmware
+ * does not report a percentage; the status codes match unifiedBattery's.
+ */
+export function decodeLogitechBatteryStatus(params: Uint8Array): LogitechBattery | null {
+  if (params.length < 3) return null;
+  const raw = params[0] ?? 0;
+  const percent = raw > 0 && raw <= 100 ? raw : null;
+  const level: LogitechBattery["level"] = percent === null
+    ? null
+    : percent >= 90 ? "full" : percent >= 50 ? "good" : percent >= 20 ? "low" : "critical";
+  return { percent, level, status: BATTERY_STATUSES[params[2] ?? 0xff] ?? null };
+}
+
+/**
+ * `0x40A0` fnInversion / `0x40A2` newFnInversion `getFnInversion` reply.
+ * Bit 0 of byte 0 is set when the F-row sends F1–F12 without Fn held.
+ */
+export function decodeLogitechFnInversion(params: Uint8Array): boolean | null {
+  if (params.length < 1) return null;
+  return ((params[0] ?? 0) & 0x01) !== 0;
+}
+
+/**
+ * `0x4521` keyboardDisableKeys bits. Fn 0 returns the capability mask, fn 1
+ * the disabled mask and fn 2 replaces it, one byte each (as in Solaar).
+ */
+export const LOGITECH_DISABLE_KEY = {
+  capsLock: 0x01,
+  numLock: 0x02,
+  scrollLock: 0x04,
+  insert: 0x08,
+  windows: 0x10,
+} as const;
+
+export type LogitechDisableKey = keyof typeof LOGITECH_DISABLE_KEY;
+
+export interface LogitechDisabledKeys {
+  /** Keys the firmware can disable. */
+  supported: readonly LogitechDisableKey[];
+  /** Keys currently disabled. */
+  disabled: readonly LogitechDisableKey[];
+}
+
+/** Name the set bits of a `0x4521` mask; unknown bits are dropped. */
+export function decodeLogitechDisableKeyMask(mask: number): LogitechDisableKey[] {
+  return (Object.keys(LOGITECH_DISABLE_KEY) as LogitechDisableKey[]).filter(key => (mask & LOGITECH_DISABLE_KEY[key]) !== 0);
+}
+
+export function encodeLogitechDisableKeyMask(keys: readonly LogitechDisableKey[]): number {
+  return keys.reduce((mask, key) => {
+    const bit = LOGITECH_DISABLE_KEY[key];
+    if (bit === undefined) throw new RangeError(`Unknown disable-key name: ${String(key)}.`);
+    return mask | bit;
+  }, 0);
+}
+
+/**
+ * `0x6501` gesture2 gesture ids with a user-facing meaning. Names follow
+ * Solaar's GestureId table; other ids still decode, without a name.
+ */
+export const LOGITECH_GESTURE = {
+  tap: 1,
+  twoFingerTap: 2,
+  threeFingerTap: 3,
+  doubleTap: 10,
+  twoFingerDoubleTap: 11,
+  tapAndDrag: 30,
+  twoFingerTapAndDrag: 31,
+  fnClickSuppression: 34,
+  oneFingerScroll: 40,
+  twoFingerScroll: 41,
+  twoFingerHorizontalScroll: 42,
+  twoFingerVerticalScroll: 43,
+  naturalScrolling: 45,
+  leftEdgeSwipe: 64,
+  rightEdgeSwipe: 65,
+  bottomEdgeSwipe: 66,
+  topEdgeSwipe: 67,
+  twoFingerZoom: 80,
+  twoFingerZoomStateless: 84,
+} as const;
+
+/** `0x6501` parameter id 4: pointer scale factor, 256 = normal speed. */
+export const LOGITECH_GESTURE_PARAM_SCALE = 4;
+/** The scale factor for normal (100%) pointer speed. */
+export const LOGITECH_POINTER_SCALE_NORMAL = 256;
+/** Scale-factor bounds Solaar uses for the same parameter. */
+export const LOGITECH_POINTER_SCALE_MIN = 0x2e;
+export const LOGITECH_POINTER_SCALE_MAX = 0x1ff;
+
+export interface LogitechGestureField {
+  id: number;
+  canEnable: boolean;
+  canDivert: boolean;
+  showInUi: boolean;
+  persistent: boolean;
+  defaultEnabled: boolean;
+  /** Bit position in the enable bitmap, when the gesture has one. */
+  enableIndex: number | null;
+}
+
+export interface LogitechGestureParamField {
+  id: number;
+  /** Value size in bytes. */
+  size: number;
+  /** Parameter index for fn 6–8. */
+  index: number;
+}
+
+export interface LogitechGestureLayout {
+  gestures: readonly LogitechGestureField[];
+  params: readonly LogitechGestureParamField[];
+}
+
+/**
+ * Decode `0x6501` fn 0 field pairs `[high, low]` in order. `high == 0x01`
+ * ends the list; bit 7 marks a gesture, `0x2x`/`0x3x` a parameter, `0x4x` a
+ * spec and `0x04` a grouping. Enable and parameter indexes are assigned in
+ * field order exactly as Solaar does.
+ */
+export function decodeLogitechGestureLayout(fields: readonly (readonly [number, number])[]): LogitechGestureLayout {
+  const gestures: LogitechGestureField[] = [];
+  const params: LogitechGestureParamField[] = [];
+  let enableIndex = 0;
+  for (const [high, low] of fields) {
+    if (high === 0x01) break;
+    if (high & 0x80) {
+      const canEnable = (high & 0x01) !== 0;
+      const defaultEnabled = (high & 0x20) !== 0;
+      const indexed = canEnable || defaultEnabled;
+      gestures.push({
+        id: low,
+        canEnable,
+        canDivert: (high & 0x02) !== 0,
+        showInUi: (high & 0x04) !== 0,
+        persistent: (high & 0x10) !== 0,
+        defaultEnabled,
+        enableIndex: indexed ? enableIndex : null,
+      });
+      if (indexed) enableIndex += 1;
+    } else if ((high & 0xf0) === 0x20 || (high & 0xf0) === 0x30) {
+      params.push({ id: low, size: high & 0x0f, index: params.length });
+    }
+  }
+  return { gestures, params };
+}
+
+export interface LogitechGestureState {
+  id: number;
+  enabled: boolean;
+  /** Whether the firmware lets the host change it. */
+  canEnable: boolean;
+  /**
+   * The firmware's own "show in settings UI" flag. On a K400 Plus the
+   * individual tap gestures are switchable but not flagged, and toggling them
+   * has no effect; tap-to-click follows gesture 34 (Fn + left click) instead.
+   */
+  showInUi: boolean;
+  defaultEnabled: boolean;
+  /** Whether the firmware keeps the setting across power cycles. */
+  persistent: boolean;
+}
+
+export interface LogitechTouchpadState {
+  gestures: readonly LogitechGestureState[];
+  /** Pointer scale factor (256 = normal), when parameter 4 is advertised. */
+  pointerSpeed: { value: number; defaultValue: number | null; min: number; max: number } | null;
+}
+
+/** HID++ 1.0 receiver register `0xB5` pairing information, sub-address `0x20 + slot - 1`. */
+export const LOGITECH_RECEIVER_PAIRING_REGISTER = 0xb5;
+/** HID++ 1.0 sub-id for a long register read. */
+export const LOGITECH_GET_LONG_REGISTER = 0x83;
+
+export interface LogitechPairingInfo {
+  /** Wireless product id (wpid) of the paired device. */
+  wirelessProductId: number;
+  /** Device kind nibble: 1 keyboard, 2 mouse, 3 numpad, … */
+  kind: number;
+}
+
+/**
+ * Unifying pairing-information reply, starting at the echoed sub-address:
+ * `[0x2n, destinationId, reportInterval, wpidHi, wpidLo, ?, ?, kind, …]`.
+ * The layout matches what Solaar reads from the same register.
+ */
+export function decodeLogitechPairingInfo(params: Uint8Array, slot: number): LogitechPairingInfo | null {
+  if (params.length < 8 || params[0] !== 0x20 + slot - 1) return null;
+  const wirelessProductId = ((params[3] ?? 0) << 8) | (params[4] ?? 0);
+  if (wirelessProductId === 0) return null;
+  return { wirelessProductId, kind: (params[7] ?? 0) & 0x0f };
 }
 
 /** Extended report-rate bit mask in reply byte 1, bits 0..6. */
@@ -647,6 +860,17 @@ export interface LogitechKeyboardState {
   /** Game Mode button state. The firmware does not return the disabled-key bitmap. */
   gameMode?: import("./game-mode.js").LogitechGameModeState | null;
   onboardMemory?: boolean;
+  /**
+   * `0x40A0`/`0x40A2` Fn inversion: true when the top row sends its media or
+   * special functions without Fn and F1–F12 need Fn (the K400 Plus default,
+   * Solaar's "swap Fx function"); false when F1–F12 work without Fn. Absent or
+   * null when the keyboard does not advertise it.
+   */
+  fnInversion?: boolean | null;
+  /** `0x4521` keys the firmware can disable, and which are disabled. */
+  disabledKeys?: LogitechDisabledKeys | null;
+  /** `0x6501` touchpad gestures and pointer speed. */
+  touchpad?: LogitechTouchpadState | null;
   wireless: boolean;
   verified: boolean;
 }
