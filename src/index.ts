@@ -10,3 +10,4 @@ export * as mchose from "./mchose/index.js";
 export * as glorious from "./glorious/index.js";
 export * as via from "./via/index.js";
 export * as attackshark from "./attackshark/index.js";
+export * as aula from "./aula/index.js";

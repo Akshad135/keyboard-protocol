@@ -57,6 +57,12 @@ import {
   RY5088_R82_HE_PRODUCT_ID,
   RY5088_VENDOR_ID,
 } from "../attackshark/index.ts";
+import {
+  AULA_CONFIG_USAGE,
+  AULA_CONFIG_USAGE_PAGE,
+  AULA_PRODUCTS,
+  AULA_VENDOR_ID,
+} from "@openmouse/keyboard-protocol/aula";
 
 export const VENDOR_ID = {
   kochi: KOCHI_VENDOR_ID,
@@ -70,6 +76,7 @@ export const VENDOR_ID = {
   arbiter: ARBITER_VENDOR_ID,
   arbiterAlt: ARBITER_VENDOR_ID_ALT,
   mchose: MCHOSE_KEYBOARD_VENDOR_ID,
+  aula: AULA_VENDOR_ID,
 } as const;
 
 // Match the two command-capable collections rather than enumerating every
@@ -195,6 +202,18 @@ export const RY5088_HID_FILTERS: HIDDeviceFilter[] = [{
 }];
 
 /**
+ * AULA Bytech V3 / Wireless8K keyboards expose their primary configuration
+ * channel on usage page 0xFF60, usage 0x61 (report ID 0x09). Filtering by
+ * catalogued vendor/product IDs prevents claiming other VIA/QMK boards.
+ */
+export const AULA_HID_FILTERS: HIDDeviceFilter[] = AULA_PRODUCTS.map(({ vendorId, productId }) => ({
+  vendorId,
+  productId,
+  usagePage: AULA_CONFIG_USAGE_PAGE,
+  usage: AULA_CONFIG_USAGE,
+}));
+
+/**
  * Glorious boards on stock firmware, by their own ids and settings collection
  * (the Eternal's is QMK's 0xFF60:0x61 page, so it must be matched by id).
  */
@@ -223,6 +242,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ATK_HID_FILTERS,
   ...MCHOSE_HID_FILTERS,
   ...RY5088_HID_FILTERS,
+  ...AULA_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
   ...VIA_HID_FILTERS,
 ];

@@ -16,6 +16,7 @@
     "docs/via-support.md",
     "docs/mchose-support.md",
     "docs/attackshark-support.md",
+    "docs/aula-support.md",
     "README.md",
     "CONTRIBUTING.md"
   ],
@@ -83,6 +84,10 @@
     "./attackshark": {
       "types": "./dist/attackshark/index.d.ts",
       "import": "./dist/attackshark/index.js"
+    },
+    "./aula": {
+      "types": "./dist/aula/index.d.ts",
+      "import": "./dist/aula/index.js"
     }
   },
   "scripts": {

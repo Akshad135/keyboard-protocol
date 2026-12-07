@@ -53,6 +53,7 @@ filters, the driver registry, and shared status types live under
 | VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
 | MCHOSE (Ace 68 Air, Ace 68 V2 III, Mix 87 III) | `@openmouse/keyboard-protocol/mchose` |
 | Attack Shark R82 HE (identity, keymap, actuation and release point) | `@openmouse/keyboard-protocol/attackshark` |
+| AULA (HERO 68 XS 8K receiver) | `@openmouse/keyboard-protocol/aula` |
 
 The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and
 covers keymaps, keycode names, encoders, macros and custom-menu lighting. Layout

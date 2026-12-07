@@ -41,6 +41,7 @@ import type { ArbiterKeyboardState } from "@openmouse/keyboard-protocol/arbiter"
 import type { AtkKeyboardState } from "./atk/hid.ts";
 import type { MchoseKeyboardState } from "@openmouse/keyboard-protocol/mchose";
 import type { GloriousModel } from "@openmouse/keyboard-protocol/glorious";
+import type { AulaKeyboardState } from "@openmouse/keyboard-protocol/aula";
 
 export interface KeyboardUiHints {
   /** Stable driver id, e.g. "wooting". */
@@ -267,4 +268,6 @@ export interface KeyboardStatus {
   glorious?: { model: GloriousModel } | null;
   /** VIA/QMK board identity; keymap, macros and lighting are read on demand. */
   via?: ViaStatus | null;
+  /** AULA Bytech V3 / Wireless8K magnetic keyboard state (HERO 68 XS). */
+  aula?: AulaKeyboardState | null;
 }
