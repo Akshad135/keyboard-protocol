@@ -12,7 +12,13 @@ import {
   LOGITECH_SHORT_REPORT_ID,
   LOGITECH_VENDOR_ID,
   LOGITECH_GET_LONG_REGISTER,
+  LOGITECH_GET_SHORT_REGISTER,
+  LOGITECH_NOTIFY_WIRELESS,
+  LOGITECH_RECEIVER_NOTIFICATIONS_REGISTER,
   LOGITECH_RECEIVER_PAIRING_REGISTER,
+  LOGITECH_SET_SHORT_REGISTER,
+  decodeLogitechConnectionNotification,
+  decodeLogitechWirelessStatus,
   decodeLogitechBattery,
   decodeLogitechBatteryStatus,
   decodeLogitechBatteryVoltage,
@@ -79,6 +85,8 @@ import {
 } from "@openmouse/keyboard-protocol/logitech";
 
 const RESPONSE_TIMEOUT_MS = 900;
+/** The K400 Plus sends `0x41` and `0x1D4B` together when switched on. */
+const RECONNECT_COALESCE_MS = 2_000;
 const RGB_TIMER_DISABLED = 0xffff;
 const RGB_SOFTWARE_CLUSTERS = 0x01;
 const RGB_EFFECT_VOLATILE = 0x01;
@@ -193,6 +201,8 @@ export class LogitechKeyboardHidClient {
   private receiver = false;
   private indexResolved = false;
   private session = 0;
+  /** Set by `watchLink` while the receiver reports the keyboard's link as down. */
+  private linkDown = false;
   private rgbHost: RgbHostSession | null = null;
 
   constructor(device: HIDDevice, private readonly endpoint?: LogitechKeyboardReceiverEndpoint) {
@@ -318,6 +328,7 @@ export class LogitechKeyboardHidClient {
 
   async close(): Promise<void> {
     this.session += 1;
+    this.linkDown = false;
     this.gameModeKeys = null;
     this.gestureLayout = null;
     const pending = this.pending;
@@ -353,6 +364,7 @@ export class LogitechKeyboardHidClient {
     long = this.longReports,
   ): Promise<Uint8Array> {
     const { reportId, data } = encodeLogitechRequest(this.deviceIndex, featureIndex, functionId, params, long);
+    if (this.linkDown) throw new Error("The Logitech keyboard is switched off or out of range.");
     if (this.endpoint) {
       const session = this.session;
       const reply = await this.endpoint.request(reportId, data, timeoutMs);
@@ -711,6 +723,119 @@ export class LogitechKeyboardHidClient {
       const confirmed = await this.readPollingRate();
       if (confirmed.hz !== hz) throw new Error("The Logitech keyboard did not confirm the report-rate change.");
       return confirmed.hz;
+    });
+  }
+
+  /**
+   * Follow the keyboard's wireless link, as the shared-receiver driver does for
+   * LIGHTSPEED mice: `listener(false)` when the keyboard is switched off or
+   * leaves range, `listener(true)` when it comes back. A host can then show the
+   * keyboard as not connected and, on its return, apply settings it forgot
+   * (the K400 Plus keeps only gesture 34 across a power cycle) and read its
+   * status again. While the link is down, requests fail at once instead of
+   * waiting for a timeout.
+   *
+   * Two signals are watched, as either may arrive alone: through a Unifying
+   * receiver, the connection notification `0x41` (link up and down), and the
+   * keyboard's own `0x1D4B` reconnection event. Watching turns on the
+   * receiver's wireless notifications when they are off, as Solaar does; the
+   * flag lives in the receiver's RAM until it is unplugged. Link-up signals
+   * closer than two seconds apart are one reconnection.
+   */
+  watchLink(listener: (online: boolean) => void): () => void {
+    let lastUp = -Infinity;
+    let online: boolean | null = null;
+    let statusIndex = 0;
+    const report = (up: boolean): void => {
+      const now = Date.now();
+      if (up) {
+        const wasDown = online === false;
+        online = true;
+        this.linkDown = false;
+        if (!wasDown && now - lastUp < RECONNECT_COALESCE_MS) return;
+        lastUp = now;
+        listener(true);
+      } else {
+        if (online === false) return;
+        online = false;
+        this.linkDown = true;
+        listener(false);
+      }
+    };
+    const onReport = (event: HIDInputReportEvent): void => {
+      if (event.reportId !== LOGITECH_SHORT_REPORT_ID && event.reportId !== LOGITECH_LONG_REPORT_ID) return;
+      if (!this.indexResolved && !this.endpoint) return;
+      const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+      if (this.receiver) {
+        const link = decodeLogitechConnectionNotification(data);
+        if (link) {
+          if (link.deviceIndex === this.deviceIndex) report(link.linkEstablished);
+          return;
+        }
+      }
+      const response = decodeLogitechResponse(event.reportId, data);
+      if (!statusIndex || !response || response.errorCode !== null || response.deviceIndex !== this.deviceIndex
+        || response.featureIndex !== statusIndex || response.functionId !== 0 || response.softwareId !== 0) return;
+      if (decodeLogitechWirelessStatus(response.params)?.status === 1) report(true);
+    };
+    this.device.addEventListener("inputreport", onReport);
+    void this.serialized(async () => {
+      await this.open();
+      statusIndex = await this.getFeature(LOGITECH_FEATURE.wirelessDeviceStatus).catch(() => 0);
+      if (this.receiver && !this.endpoint && UNIFYING_RECEIVERS.has(this.device.productId)) {
+        await this.enableWirelessNotifications().catch(() => undefined);
+      }
+    }).catch(() => undefined);
+    return () => {
+      this.device.removeEventListener("inputreport", onReport);
+      this.linkDown = false;
+    };
+  }
+
+  /** Set the wireless bit in the receiver's notification register, keeping the other flags. */
+  private async enableWirelessNotifications(): Promise<void> {
+    const current = await this.receiverShortRegister(LOGITECH_GET_SHORT_REGISTER, [0x00, 0x00, 0x00]);
+    const flags = ((current[0] ?? 0) << 16) | ((current[1] ?? 0) << 8) | (current[2] ?? 0);
+    if (flags & LOGITECH_NOTIFY_WIRELESS) return;
+    const next = flags | LOGITECH_NOTIFY_WIRELESS;
+    await this.receiverShortRegister(LOGITECH_SET_SHORT_REGISTER, [next >> 16 & 0xff, next >> 8 & 0xff, next & 0xff]);
+  }
+
+  /**
+   * HID++ 1.0 short register access on the receiver itself. Register `0x00`
+   * cannot go through `rawRequest`, whose function byte always carries the
+   * software id, so the reply is matched on `[0xFF, subId, 0x00]` directly.
+   */
+  private receiverShortRegister(subId: number, params: readonly number[]): Promise<Uint8Array> {
+    const address = LOGITECH_RECEIVER_NOTIFICATIONS_REGISTER;
+    return new Promise((resolve, reject) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.device.removeEventListener("inputreport", onReport);
+      };
+      const onReport = (event: HIDInputReportEvent): void => {
+        const data = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+        if (data[0] !== LOGITECH_DIRECT_DEVICE_INDEX) return;
+        if (data[1] === subId && data[2] === address) {
+          done();
+          resolve(data.slice(3, 6));
+        } else if (data[1] === 0x8f && data[2] === subId && data[3] === address) {
+          done();
+          reject(new Error(`The Logitech receiver rejected register 0x${address.toString(16)} (HID++ 1.0 error 0x${(data[4] ?? 0).toString(16)}).`));
+        }
+      };
+      const timer = setTimeout(() => {
+        done();
+        const error = new Error("The Logitech receiver did not answer its notification register.");
+        error.name = "TimeoutError";
+        reject(error);
+      }, 350);
+      this.device.addEventListener("inputreport", onReport);
+      const body = new Uint8Array([LOGITECH_DIRECT_DEVICE_INDEX, subId, address, ...params]);
+      this.device.sendReport(LOGITECH_SHORT_REPORT_ID, body).catch((error: unknown) => {
+        done();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      });
     });
   }
 

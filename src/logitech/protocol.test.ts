@@ -14,6 +14,8 @@ import {
   decodeLogitechBatteryVoltage,
   decodeLogitechFnInversion,
   decodeLogitechPairingInfo,
+  decodeLogitechConnectionNotification,
+  decodeLogitechWirelessStatus,
   decodeLogitechDisableKeyMask,
   decodeLogitechGestureLayout,
   encodeLogitechDisableKeyMask,
@@ -260,4 +262,16 @@ test("0x6501 layout assigns enable and parameter indexes in field order", () => 
   assert.deepEqual(layout.params, [{ id: 4, size: 2, index: 0 }]);
   assert.deepEqual(layout.gestures.map(gesture => [gesture.id, gesture.enableIndex]), [[20, null], [1, 0], [45, 1], [44, null], [34, 2]]);
   assert.equal(layout.gestures.find(gesture => gesture.id === 34)?.persistent, true);
+});
+
+test("captured K400 Plus power-cycle notifications decode", () => {
+  assert.deepEqual(decodeLogitechConnectionNotification(Uint8Array.of(0x01, 0x41, 0x04, 0x61, 0x4d, 0x40)),
+    { deviceIndex: 1, linkEstablished: false, wirelessProductId: 0x404d });
+  assert.deepEqual(decodeLogitechConnectionNotification(Uint8Array.of(0x01, 0x41, 0x04, 0xa1, 0x4d, 0x40)),
+    { deviceIndex: 1, linkEstablished: true, wirelessProductId: 0x404d });
+  assert.equal(decodeLogitechConnectionNotification(Uint8Array.of(0xff, 0x41, 0x04, 0xa1, 0x4d, 0x40)), null);
+  assert.equal(decodeLogitechConnectionNotification(Uint8Array.of(0x01, 0x40, 0x04, 0xa1, 0x4d, 0x40)), null);
+  // 0x1D4B params after `11 01 04 00`: reconnection, reconfigure, power switch.
+  assert.deepEqual(decodeLogitechWirelessStatus(Uint8Array.of(0x01, 0x01, 0x01)), { status: 1, request: 1, reason: 1 });
+  assert.equal(decodeLogitechWirelessStatus(Uint8Array.of(0x01)), null);
 });

@@ -1032,6 +1032,8 @@ class FakeUnifyingK400 {
   pointerScale = 256;
   /** Keyboard requests to ignore after the slot is named, as a dozing keyboard does. */
   dropAfterPairing = 0;
+  /** Receiver register 0x00; 0x000800 is "software present", left as found. */
+  notificationFlags = 0x000800;
   private paired = false;
   collections = [
     { usagePage: 0xff00, usage: 1, inputReports: [], outputReports: [], featureReports: [], children: [] },
@@ -1045,12 +1047,15 @@ class FakeUnifyingK400 {
   addEventListener(_type: "inputreport", listener: (event: HIDInputReportEvent) => void): void { this.listeners.add(listener); }
   removeEventListener(_type: "inputreport", listener: (event: HIDInputReportEvent) => void): void { this.listeners.delete(listener); }
 
-  private emit(bytes: readonly number[]): void {
-    const data = new Uint8Array(19);
+  private emit(bytes: readonly number[], reportId = LOGITECH_LONG_REPORT_ID): void {
+    const data = new Uint8Array(reportId === LOGITECH_LONG_REPORT_ID ? 19 : 6);
     data.set(bytes);
-    const event = { reportId: LOGITECH_LONG_REPORT_ID, data: new DataView(data.buffer), device: this } as unknown as HIDInputReportEvent;
-    for (const listener of this.listeners) listener(event);
+    const event = { reportId, data: new DataView(data.buffer), device: this } as unknown as HIDInputReportEvent;
+    for (const listener of [...this.listeners]) listener(event);
   }
+
+  /** An unsolicited report, as the receiver or keyboard sends it. */
+  notify(bytes: readonly number[], reportId = LOGITECH_LONG_REPORT_ID): void { this.emit(bytes, reportId); }
 
   async sendReport(_reportId: number, source: BufferSource): Promise<void> {
     const data = source instanceof ArrayBuffer
@@ -1059,6 +1064,12 @@ class FakeUnifyingK400 {
     const [deviceIndex = 0, featureIndex = 0, functionByte = 0] = data;
     const params = [...data.slice(3)];
     this.writes.push({ deviceIndex, featureIndex, functionByte, params });
+    if (deviceIndex === 0xff && (featureIndex === 0x80 || featureIndex === 0x81) && functionByte === 0x00) {
+      if (featureIndex === 0x80) this.notificationFlags = ((params[0] ?? 0) << 16) | ((params[1] ?? 0) << 8) | (params[2] ?? 0);
+      const flags = featureIndex === 0x81 ? this.notificationFlags : 0;
+      this.emit([0xff, featureIndex, 0x00, flags >> 16 & 0xff, flags >> 8 & 0xff, flags & 0xff], LOGITECH_SHORT_REPORT_ID);
+      return;
+    }
     if (deviceIndex === 0xff && featureIndex === 0x83 && functionByte === 0xb5) {
       const sub = params[0] ?? 0;
       if (this.wpid !== null && sub === 0x20 + this.slot - 1) {
@@ -1083,7 +1094,8 @@ class FakeUnifyingK400 {
     if (featureIndex === 0 && functionId === 0) {
       const featureId = ((params[0] ?? 0) << 8) | (params[1] ?? 0);
       const index = featureId === 0x1000 ? 2 : featureId === this.fnFeature ? 3
-        : this.supportsSettings && featureId === 0x4521 ? 4 : this.supportsSettings && featureId === 0x6501 ? 5 : 0;
+        : this.supportsSettings && featureId === 0x4521 ? 4 : this.supportsSettings && featureId === 0x6501 ? 5
+        : featureId === 0x1d4b ? 6 : 0;
       reply(0, [index, 0x00, 0x00]);
       return;
     }
@@ -1262,4 +1274,130 @@ test("a keyboard dozing behind a direct Unifying receiver gets one identity retr
   const asleep = new FakeUnifyingK400();
   asleep.dropAfterPairing = 2;
   await assert.rejects(new LogitechKeyboardHidClient(asleep as unknown as HIDDevice).readStatus(), { name: "TimeoutError" });
+});
+
+/** Let the watcher's queued setup (open, feature lookup, register write) finish. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 50; i += 1) await new Promise(resolve => setImmediate(resolve));
+}
+
+test("watching the link turns on the receiver's wireless notifications and keeps its other flags", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const stop = client.watchLink(() => undefined);
+  await settle();
+  assert.equal(device.notificationFlags, 0x000900);
+  const writes = device.writes.filter(write => write.featureIndex === 0x80).length;
+  stop();
+  // Already on: a second watcher reads the register and leaves it alone.
+  client.watchLink(() => undefined)();
+  await settle();
+  assert.equal(device.writes.filter(write => write.featureIndex === 0x80).length, writes);
+});
+
+test("a K400 Plus switched off and on is reported offline, then online once for its link-up and 0x1D4B pair", async (t) => {
+  let now = 10_000;
+  t.mock.method(Date, "now", () => now);
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const events: boolean[] = [];
+  const stop = client.watchLink(online => { events.push(online); });
+  await settle();
+  // Captured order: link down, link up, then the keyboard's reconnection event.
+  device.notify([0x02, 0x41, 0x04, 0x61, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  device.notify([0x02, 0x41, 0x04, 0x61, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  assert.deepEqual(events, [false]);
+  // Offline: requests fail at once rather than waiting for a timeout.
+  const sent = device.writes.length;
+  await assert.rejects(client.readStatus(), /switched off or out of range/);
+  assert.equal(device.writes.length, sent);
+  device.notify([0x02, 0x41, 0x04, 0xa1, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  device.notify([0x02, 0x06, 0x00, 0x01, 0x01, 0x01]);
+  assert.deepEqual(events, [false, true]);
+  assert.ok((await client.readStatus()).logitech);
+  // Another slot's device, and later the keyboard event on its own.
+  device.notify([0x03, 0x41, 0x04, 0xa1, 0x11, 0x40], LOGITECH_SHORT_REPORT_ID);
+  device.notify([0x03, 0x41, 0x04, 0x61, 0x11, 0x40], LOGITECH_SHORT_REPORT_ID);
+  assert.deepEqual(events, [false, true]);
+  now += 5_000;
+  device.notify([0x02, 0x06, 0x00, 0x01, 0x01, 0x01]);
+  assert.deepEqual(events, [false, true, true]);
+  // A quick off-and-on is still reported in full.
+  device.notify([0x02, 0x41, 0x04, 0x61, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  device.notify([0x02, 0x41, 0x04, 0xa1, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  assert.deepEqual(events, [false, true, true, false, true]);
+  device.notify([0x02, 0x41, 0x04, 0x61, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  stop();
+  // Stopping the watch also lifts the offline state.
+  assert.ok((await client.readStatus()).logitech);
+  now += 5_000;
+  device.notify([0x02, 0x41, 0x04, 0xa1, 0x4d, 0x40], LOGITECH_SHORT_REPORT_ID);
+  assert.deepEqual(events, [false, true, true, false, true, false]);
+});
+
+test("a 0x1D4B event that is not a reconnection is ignored", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  let count = 0;
+  client.watchLink(() => { count += 1; });
+  await settle();
+  device.notify([0x02, 0x06, 0x00, 0x00, 0x00, 0x00]);
+  assert.equal(count, 0);
+});
+
+test("the keyboard's 0x1D4B reconnection is still reported after a status refresh", async () => {
+  const device = new FakeUnifyingK400();
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const events: boolean[] = [];
+  client.watchLink(online => { events.push(online); });
+  await settle();
+  await client.readStatus({ refreshFeatures: true });
+  device.notify([0x02, 0x06, 0x00, 0x01, 0x01, 0x01]);
+  assert.deepEqual(events, [true]);
+});
+
+test("a link-down for a slot probed before the keyboard is found does not stall discovery", async () => {
+  const device = new FakeUnifyingK400();
+  const send = device.sendReport.bind(device);
+  let sent = false;
+  device.sendReport = async (reportId: number, source: BufferSource) => {
+    const data = new Uint8Array(source as ArrayBuffer);
+    if (!sent && data[0] === 0x01) {
+      sent = true;
+      device.notify([0x01, 0x41, 0x04, 0x61, 0x11, 0x40], LOGITECH_SHORT_REPORT_ID);
+    }
+    return send(reportId, source);
+  };
+  const client = new LogitechKeyboardHidClient(device as unknown as HIDDevice);
+  const events: boolean[] = [];
+  client.watchLink(online => { events.push(online); });
+  await settle();
+  assert.ok(sent);
+  assert.deepEqual(events, []);
+  assert.equal((await client.readStatus()).name, "K400 Plus");
+});
+
+test("a keyboard behind a shared receiver endpoint is reported offline and fails fast", async () => {
+  const receiver = new FakeLogitechKeyboard();
+  receiver.productId = 0xc547;
+  receiver.deviceIndex = 2;
+  receiver.opened = true;
+  let requests = 0;
+  const client = new LogitechKeyboardHidClient(receiver as unknown as HIDDevice, {
+    slot: 2, productId: 0xc352, longReports: true,
+    async request(_reportId, body) {
+      requests += 1;
+      return new Uint8Array(receiver.reply(body[1], body[2] >> 4, Array.from(body.subarray(3))).buffer);
+    },
+  });
+  const events: boolean[] = [];
+  client.watchLink(online => { events.push(online); });
+  await settle();
+  const listeners = (receiver as unknown as { listeners: Set<(event: HIDInputReportEvent) => void> }).listeners;
+  const data = Uint8Array.of(0x02, 0x41, 0x04, 0x61, 0x4d, 0x40);
+  for (const listener of [...listeners]) listener({ reportId: LOGITECH_SHORT_REPORT_ID, data: new DataView(data.buffer) } as unknown as HIDInputReportEvent);
+  assert.deepEqual(events, [false]);
+  const before = requests;
+  await assert.rejects(client.setBrightness(300), /switched off or out of range/);
+  assert.equal(requests, before);
 });

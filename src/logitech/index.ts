@@ -32,6 +32,7 @@ export const LOGITECH_FEATURE = {
   batteryStatus: 0x1000,
   batteryVoltage: 0x1001,
   unifiedBattery: 0x1004,
+  wirelessDeviceStatus: 0x1d4b,
   fnInversion: 0x40a0,
   newFnInversion: 0x40a2,
   multiHostFnInversion: 0x40a3,
@@ -578,6 +579,54 @@ export function decodeLogitechPairingInfo(params: Uint8Array, slot: number): Log
   const wirelessProductId = ((params[3] ?? 0) << 8) | (params[4] ?? 0);
   if (wirelessProductId === 0) return null;
   return { wirelessProductId, kind: (params[7] ?? 0) & 0x0f };
+}
+
+/** HID++ 1.0 sub-ids for short register access and the receiver's connection notification. */
+export const LOGITECH_SET_SHORT_REGISTER = 0x80;
+export const LOGITECH_GET_SHORT_REGISTER = 0x81;
+export const LOGITECH_CONNECTION_NOTIFICATION = 0x41;
+/** Receiver register `0x00`: three bytes of notification flags. */
+export const LOGITECH_RECEIVER_NOTIFICATIONS_REGISTER = 0x00;
+/** Flag that makes a receiver report link up/down (`0x41`) for its paired devices. */
+export const LOGITECH_NOTIFY_WIRELESS = 0x000100;
+
+export interface LogitechConnectionNotification {
+  deviceIndex: number;
+  /** False while the device is switched off or out of range. */
+  linkEstablished: boolean;
+  wirelessProductId: number;
+}
+
+/**
+ * Receiver notification `[slot, 0x41, protocol, flags, wpidLo, wpidHi]`, as a
+ * Unifying receiver sends it when a paired device links or drops (flags bit 6
+ * set means the link is down). Captured from a K400 Plus being switched off
+ * and on: `01 41 04 61 4d 40`, then `01 41 04 a1 4d 40`.
+ */
+export function decodeLogitechConnectionNotification(data: Uint8Array): LogitechConnectionNotification | null {
+  if (data.length < 6 || data[1] !== LOGITECH_CONNECTION_NOTIFICATION) return null;
+  const deviceIndex = data[0] ?? 0;
+  if (deviceIndex < 1 || deviceIndex > 6) return null;
+  return {
+    deviceIndex,
+    linkEstablished: ((data[3] ?? 0) & 0x40) === 0,
+    wirelessProductId: (data[4] ?? 0) | ((data[5] ?? 0) << 8),
+  };
+}
+
+export interface LogitechWirelessStatus {
+  /** 1 = reconnection. */
+  status: number;
+  /** 1 = the host should apply its settings again. */
+  request: number;
+  /** 1 = power switch activated. */
+  reason: number;
+}
+
+/** `0x1D4B` wireless device status event params `[status, request, reason]`. */
+export function decodeLogitechWirelessStatus(params: Uint8Array): LogitechWirelessStatus | null {
+  if (params.length < 3) return null;
+  return { status: params[0] ?? 0, request: params[1] ?? 0, reason: params[2] ?? 0 };
 }
 
 /** Extended report-rate bit mask in reply byte 1, bits 0..6. */
