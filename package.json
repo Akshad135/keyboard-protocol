@@ -15,6 +15,7 @@
     "docs/glorious-support.md",
     "docs/via-support.md",
     "docs/mchose-support.md",
+    "docs/ry5088-support.md",
     "README.md",
     "CONTRIBUTING.md"
   ],
@@ -78,6 +79,10 @@
     "./mchose": {
       "types": "./dist/mchose/index.d.ts",
       "import": "./dist/mchose/index.js"
+    },
+    "./ry5088": {
+      "types": "./dist/ry5088/index.d.ts",
+      "import": "./dist/ry5088/index.js"
     }
   },
   "scripts": {

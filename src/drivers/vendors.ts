@@ -51,6 +51,12 @@ import {
   MCHOSE_KEYBOARD_VENDOR_ID,
   MCHOSE_PRODUCTS,
 } from "@openmouse/keyboard-protocol/mchose";
+import {
+  RY5088_CONFIG_USAGE,
+  RY5088_CONFIG_USAGE_PAGE,
+  RY5088_R82_HE_PRODUCT_ID,
+  RY5088_VENDOR_ID,
+} from "../ry5088/index.ts";
 
 export const VENDOR_ID = {
   kochi: KOCHI_VENDOR_ID,
@@ -180,6 +186,14 @@ export const MCHOSE_HID_FILTERS: HIDDeviceFilter[] = MCHOSE_PRODUCTS.map(({ vend
   usage: MCHOSE_CONFIG_USAGE,
 }));
 
+/** Only the documented R82 HE PID and its vendor configuration collection. */
+export const RY5088_HID_FILTERS: HIDDeviceFilter[] = [{
+  vendorId: RY5088_VENDOR_ID,
+  productId: RY5088_R82_HE_PRODUCT_ID,
+  usagePage: RY5088_CONFIG_USAGE_PAGE,
+  usage: RY5088_CONFIG_USAGE,
+}];
+
 /**
  * Glorious boards on stock firmware, by their own ids and settings collection
  * (the Eternal's is QMK's 0xFF60:0x61 page, so it must be matched by id).
@@ -208,6 +222,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ARBITER_HID_FILTERS,
   ...ATK_HID_FILTERS,
   ...MCHOSE_HID_FILTERS,
+  ...RY5088_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
   ...VIA_HID_FILTERS,
 ];

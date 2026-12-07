@@ -9,3 +9,4 @@ export * as atk from "./atk/index.js";
 export * as mchose from "./mchose/index.js";
 export * as glorious from "./glorious/index.js";
 export * as via from "./via/index.js";
+export * as ry5088 from "./ry5088/index.js";

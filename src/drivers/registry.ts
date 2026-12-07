@@ -10,6 +10,7 @@ import { AtkKeyboardHidClient } from "./atk/hid.ts";
 import { GloriousKeyboardHidClient } from "./glorious/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
+import { Ry5088KeyboardHidClient } from "./ry5088/hid.ts";
 
 export type SupportedClient =
   | WootingHidClient
@@ -22,6 +23,7 @@ export type SupportedClient =
   | ArbiterKeyboardHidClient
   | AtkKeyboardHidClient
   | MchoseKeyboardHidClient
+  | Ry5088KeyboardHidClient
   | GloriousKeyboardHidClient
   | ViaHidClient;
 
@@ -43,6 +45,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
   { brand: "Arbiter Studio", supports: (device) => ArbiterKeyboardHidClient.isSupported(device), create: (device) => new ArbiterKeyboardHidClient(device), score: () => 6 },
   { brand: "ATK", supports: (device) => AtkKeyboardHidClient.isSupported(device), create: (device) => new AtkKeyboardHidClient(device), score: () => 6 },
   { brand: "MCHOSE", supports: (device) => MchoseKeyboardHidClient.isSupported(device), create: (device) => new MchoseKeyboardHidClient(device), score: () => 6 },
+  { brand: "Attack Shark", supports: (device) => Ry5088KeyboardHidClient.isSupported(device), create: (device) => new Ry5088KeyboardHidClient(device), score: () => 6 },
   // Ahead of VIA: the GMMK Eternal's stock firmware uses QMK's raw HID page.
   { brand: "Glorious", supports: (device) => GloriousKeyboardHidClient.isSupported(device), create: (device) => new GloriousKeyboardHidClient(device), score: () => 6 },
   // Last: VIA matches any board with a raw-HID collection, so brand drivers win.
