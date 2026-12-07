@@ -1212,7 +1212,7 @@ test("K400 Plus status lists disableable keys and the switchable touchpad gestur
   assert.equal(gestures.find(gesture => gesture.id === 34)?.persistent, true);
   // The firmware flags scrolling, edge swipes and zoom for a settings UI, but not the taps.
   assert.deepEqual(gestures.filter(gesture => gesture.showInUi).map(gesture => gesture.id), [45, 42, 43, 64, 65, 67, 84]);
-  assert.deepEqual(status.logitech?.touchpad?.pointerSpeed, { value: 256, defaultValue: 256, min: 0x2e, max: 0x1ff });
+  assert.deepEqual(status.logitech?.touchpad?.pointerSpeed, { value: 256, defaultValue: 256, min: 0x1a, max: 0x1ff });
 });
 
 test("disabled keys are written as one mask and confirmed; unsupported keys are refused", async () => {
@@ -1247,8 +1247,9 @@ test("pointer speed is written big-endian with the 0xFF terminator and range-che
   assert.equal(device.pointerScale, 384);
   const write = device.writes.find(entry => entry.featureIndex === 5 && entry.functionByte >> 4 === 8);
   assert.deepEqual(write?.params.slice(0, 4), [0, 0x01, 0x80, 0xff]);
+  assert.equal(await client.setPointerSpeed(0x1a), 0x1a);
   await assert.rejects(client.setPointerSpeed(0x200), RangeError);
-  await assert.rejects(client.setPointerSpeed(10), RangeError);
+  await assert.rejects(client.setPointerSpeed(0x19), RangeError);
 });
 
 test("keyboards without 0x4521 or 0x6501 report neither setting", async () => {

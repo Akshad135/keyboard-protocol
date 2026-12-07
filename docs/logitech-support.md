@@ -137,7 +137,7 @@ Results on that K400 Plus, Windows 11, through the OpenMouse UI:
 | --- | --- |
 | Fn inversion (`0x40A2`) | Works; lost when the keyboard powers off |
 | Disable keys (`0x4521`) | Works; lost when the keyboard powers off (mask read back as `0x00`) |
-| Pointer speed (`0x6501` parameter 4) | Works; lost when the keyboard powers off |
+| Pointer speed (`0x6501` parameter 4) | Works; lost when the keyboard powers off. The keyboard stores any 16-bit scale factor, but the pointer gets no faster above `0x1FF` (200%) and is still slower below `0x2E`, so the range offered is 10%–200% (`0x1A`–`0x1FF`) |
 | Natural scrolling (gesture 45) | Works; lost when the keyboard powers off |
 | Taps (gestures 1, 2, 10, 30) | Bits change and read back, no effect. The firmware does not flag them `showInUi`; tapping follows gesture 34 instead |
 | Edge swipes (64, 65, 67), pinch zoom (84) | Bits change and read back, no visible effect. Flagged `showInUi`, but these are Windows 8 charm gestures |
