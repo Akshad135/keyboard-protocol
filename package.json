@@ -15,7 +15,7 @@
     "docs/glorious-support.md",
     "docs/via-support.md",
     "docs/mchose-support.md",
-    "docs/ry5088-support.md",
+    "docs/attackshark-support.md",
     "README.md",
     "CONTRIBUTING.md"
   ],
@@ -80,9 +80,9 @@
       "types": "./dist/mchose/index.d.ts",
       "import": "./dist/mchose/index.js"
     },
-    "./ry5088": {
-      "types": "./dist/ry5088/index.d.ts",
-      "import": "./dist/ry5088/index.js"
+    "./attackshark": {
+      "types": "./dist/attackshark/index.d.ts",
+      "import": "./dist/attackshark/index.js"
     }
   },
   "scripts": {
