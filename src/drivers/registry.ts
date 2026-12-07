@@ -13,6 +13,8 @@ import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
 import { Ry5088KeyboardHidClient } from "./attackshark/hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
 
+import { RedragonM484HidClient } from "./redragon/hid.ts";
+
 export type SupportedClient =
   | WootingHidClient
   | WuqueHidClient
@@ -24,6 +26,7 @@ export type SupportedClient =
   | ArbiterKeyboardHidClient
   | AtkKeyboardHidClient
   | MchoseKeyboardHidClient
+  | RedragonM484HidClient
   | Ry5088KeyboardHidClient
   | AulaKeyboardHidClient
   | GloriousKeyboardHidClient
@@ -47,6 +50,7 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
   { brand: "Arbiter Studio", supports: (device) => ArbiterKeyboardHidClient.isSupported(device), create: (device) => new ArbiterKeyboardHidClient(device), score: () => 6 },
   { brand: "ATK", supports: (device) => AtkKeyboardHidClient.isSupported(device), create: (device) => new AtkKeyboardHidClient(device), score: () => 6 },
   { brand: "MCHOSE", supports: (device) => MchoseKeyboardHidClient.isSupported(device), create: (device) => new MchoseKeyboardHidClient(device), score: () => 6 },
+  { brand: "Redragon", supports: (device) => RedragonM484HidClient.isCandidate(device), create: (device) => new RedragonM484HidClient(device), score: () => 6 },
   { brand: "Attack Shark", supports: (device) => Ry5088KeyboardHidClient.isSupported(device), create: (device) => new Ry5088KeyboardHidClient(device), score: () => 6 },
   { brand: "AULA", supports: (device) => AulaKeyboardHidClient.isSupported(device), create: (device) => new AulaKeyboardHidClient(device), score: () => 6 },
   // Ahead of VIA: the GMMK Eternal's stock firmware uses QMK's raw HID page.

@@ -43,6 +43,8 @@ import type { MchoseKeyboardState } from "@openmouse/keyboard-protocol/mchose";
 import type { GloriousModel } from "@openmouse/keyboard-protocol/glorious";
 import type { AulaKeyboardState } from "@openmouse/keyboard-protocol/aula";
 
+import type { M484Configuration, M484Identification } from "../redragon/index.ts";
+
 export interface KeyboardUiHints {
   /** Stable driver id, e.g. "wooting". */
   family?: string;
@@ -206,6 +208,7 @@ export interface ViaStatus {
 }
 
 export interface KeyboardStatus {
+  m484?: M484Identification & { configuration: M484Configuration; writable: boolean };
   /** HB68 Windows/Mac mode, verified through both mode queries. */
   kochi?: { systemMode: import("../kochi/index.js").KochiSystemMode };
   brand: string;

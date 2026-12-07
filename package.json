@@ -15,6 +15,7 @@
     "docs/glorious-support.md",
     "docs/via-support.md",
     "docs/mchose-support.md",
+    "docs/redragon-support.md",
     "docs/attackshark-support.md",
     "docs/aula-support.md",
     "README.md",
@@ -76,6 +77,10 @@
     "./via": {
       "types": "./dist/via/index.d.ts",
       "import": "./dist/via/index.js"
+    },
+    "./redragon": {
+      "types": "./dist/redragon/index.d.ts",
+      "import": "./dist/redragon/index.js"
     },
     "./mchose": {
       "types": "./dist/mchose/index.d.ts",

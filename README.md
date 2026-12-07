@@ -49,11 +49,26 @@ filters, the driver registry, and shared status types live under
 | Keychron (Hall-effect) | `@openmouse/keyboard-protocol/keychron` |
 | Arbiter Studio | `@openmouse/keyboard-protocol/arbiter` |
 | ATK (Hall-effect and RS series) | `@openmouse/keyboard-protocol/atk` |
+| Redragon K721WRB (M484) | `@openmouse/keyboard-protocol/redragon` |
 | Glorious (stock firmware) | `@openmouse/keyboard-protocol/glorious` |
 | VIA (QMK/VIA firmware, any vendor) | `@openmouse/keyboard-protocol/via` |
 | MCHOSE (Ace 68 Air, Ace 68 V2 III, Mix 87 III) | `@openmouse/keyboard-protocol/mchose` |
 | Attack Shark R82 HE (identity, keymap, actuation and release point) | `@openmouse/keyboard-protocol/attackshark` |
 | AULA (HERO 68 XS 8K receiver) | `@openmouse/keyboard-protocol/aula` |
+
+The Redragon M484 driver selects the Redragon K721WRB by its complete identity on the
+shared `0416:7372` vendor collection. On the verified firmware it supports per-key
+actuation and Rapid Trigger, lighting, polling rate and anti-shake with readback;
+managed base/Fn keymaps with key disabling, mouse buttons and wheel outputs,
+media-mode rotary remapping, macros and DKS/MT/TGL
+assignments on both layers; live travel, native all-key calibration and raw Hall
+telemetry. Keymap, macro and advanced assignment images are host-managed because
+no onboard readback was identified. Consecutive full-image replacement,
+including macro removal and reuse, was verified on hardware through OpenMouse.
+No onboard profile switching was identified. RS, RKRT, PRCS, switch selection
+and configurable dead zones are unsupported on the reference firmware.
+See the [M484 protocol notes](docs/redragon-support.md) for the supported scope,
+validation evidence and firmware limitations.
 
 The VIA driver matches the raw-HID collection (`0xFF60:0x61`) on any board and
 covers keymaps, keycode names, encoders, macros and custom-menu lighting. Layout
