@@ -56,7 +56,7 @@ import {
   RY5088_CONFIG_USAGE_PAGE,
   RY5088_R82_HE_PRODUCT_ID,
   RY5088_VENDOR_ID,
-} from "../ry5088/index.ts";
+} from "../attackshark/index.ts";
 
 export const VENDOR_ID = {
   kochi: KOCHI_VENDOR_ID,

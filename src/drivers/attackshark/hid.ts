@@ -26,7 +26,7 @@ import {
   type Ry5088KeymapEntry,
   ry5088BuildGetInfo,
   ry5088DecodeDeviceInfo,
-} from "../../ry5088/index.ts";
+} from "../../attackshark/index.ts";
 
 export class Ry5088KeyboardHidClient {
   readonly device: HIDDevice;

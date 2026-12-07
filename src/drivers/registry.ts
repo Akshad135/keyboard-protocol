@@ -10,7 +10,7 @@ import { AtkKeyboardHidClient } from "./atk/hid.ts";
 import { GloriousKeyboardHidClient } from "./glorious/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
-import { Ry5088KeyboardHidClient } from "./ry5088/hid.ts";
+import { Ry5088KeyboardHidClient } from "./attackshark/hid.ts";
 
 export type SupportedClient =
   | WootingHidClient
