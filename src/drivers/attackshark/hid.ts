@@ -1,7 +1,7 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
-  RY5088_CONFIG_USAGE,
-  RY5088_CONFIG_USAGE_PAGE,
+  ATTACK_SHARK_R82_HE_CONFIG_USAGE,
+  ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
   RY5088_FEATURE_REPORT_ID,
   RY5088_MAGNETIC_ACTUATION_SUBOP,
   RY5088_MAGNETIC_RELEASE_SUBOP,
@@ -20,15 +20,15 @@ import {
   ry5088DecodeProfile,
   ry5088DecodeKeymapReadPage,
   ry5088DecodeMagneticReadPage,
-  RY5088_R82_HE_DEVICE_ID,
-  RY5088_R82_HE_PRODUCT_ID,
-  RY5088_VENDOR_ID,
+  ATTACK_SHARK_R82_HE_DEVICE_ID,
+  ATTACK_SHARK_R82_HE_PRODUCT_ID,
+  ATTACK_SHARK_VENDOR_ID,
   type Ry5088KeymapEntry,
   ry5088BuildGetInfo,
   ry5088DecodeDeviceInfo,
 } from "../../attackshark/index.ts";
 
-export class Ry5088KeyboardHidClient {
+export class AttackSharkR82HEKeyboardHidClient {
   readonly device: HIDDevice;
   private identityVerified = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -42,19 +42,19 @@ export class Ry5088KeyboardHidClient {
   }
 
   static isSupported(device: HIDDevice): boolean {
-    return device.vendorId === RY5088_VENDOR_ID
-      && device.productId === RY5088_R82_HE_PRODUCT_ID
+    return device.vendorId === ATTACK_SHARK_VENDOR_ID
+      && device.productId === ATTACK_SHARK_R82_HE_PRODUCT_ID
       && this.hasConfigCollection(device.collections);
   }
 
   private static hasConfigCollection(collections: readonly HIDCollectionInfo[]): boolean {
     return collections.some((collection) =>
-      (collection.usagePage === RY5088_CONFIG_USAGE_PAGE && collection.usage === RY5088_CONFIG_USAGE)
+      (collection.usagePage === ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE && collection.usage === ATTACK_SHARK_R82_HE_CONFIG_USAGE)
       || this.hasConfigCollection(collection.children));
   }
 
   async open(): Promise<void> {
-    if (!Ry5088KeyboardHidClient.isSupported(this.device)) throw new Error("Not an Attack Shark R82 HE configuration interface.");
+    if (!AttackSharkR82HEKeyboardHidClient.isSupported(this.device)) throw new Error("Not an Attack Shark R82 HE configuration interface.");
     if (!this.device.opened) await this.device.open();
   }
 
@@ -72,7 +72,7 @@ export class Ry5088KeyboardHidClient {
     const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
     const response = new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
     const identity = ry5088DecodeDeviceInfo(response);
-    if (identity.deviceId !== RY5088_R82_HE_DEVICE_ID) {
+    if (identity.deviceId !== ATTACK_SHARK_R82_HE_DEVICE_ID) {
       throw new Error(`The R82 HE USB ID answered as an unexpected keyboard model (${identity.deviceId}).`);
     }
     this.identityVerified = true;
@@ -160,7 +160,7 @@ export class Ry5088KeyboardHidClient {
   /** Writes all 128 actuation values and commits them only on the final page. */
   async writeActuationTravel(values: readonly number[]): Promise<number[]> {
     const snapshot = Array.from(values);
-    if (snapshot.length !== RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("RY5088 magnetic columns must contain exactly 128 values.");
+    if (snapshot.length !== RY5088_MAGNETIC_SLOT_COUNT) throw new RangeError("Attack Shark R82 HE magnetic columns must contain exactly 128 values.");
     for (let index = 0; index < RY5088_MAGNETIC_SLOT_COUNT; index += 1) {
       const value = snapshot[index];
       if (!Number.isInteger(value) || (value !== 0 && (value! < RY5088_MAGNETIC_MIN_COUNT || value! > RY5088_MAGNETIC_MAX_COUNT))) {
@@ -182,3 +182,6 @@ export class Ry5088KeyboardHidClient {
     });
   }
 }
+
+/** @deprecated Use AttackSharkR82HEKeyboardHidClient. */
+export { AttackSharkR82HEKeyboardHidClient as Ry5088KeyboardHidClient };

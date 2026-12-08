@@ -53,10 +53,10 @@ import {
   MCHOSE_PRODUCTS,
 } from "@openmouse/keyboard-protocol/mchose";
 import {
-  RY5088_CONFIG_USAGE,
-  RY5088_CONFIG_USAGE_PAGE,
-  RY5088_R82_HE_PRODUCT_ID,
-  RY5088_VENDOR_ID,
+  ATTACK_SHARK_R82_HE_CONFIG_USAGE,
+  ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
+  ATTACK_SHARK_R82_HE_PRODUCT_ID,
+  ATTACK_SHARK_VENDOR_ID,
 } from "../attackshark/index.ts";
 import {
   AULA_CONFIG_USAGE,
@@ -194,13 +194,15 @@ export const MCHOSE_HID_FILTERS: HIDDeviceFilter[] = MCHOSE_PRODUCTS.map(({ vend
   usage: MCHOSE_CONFIG_USAGE,
 }));
 
-/** Only the documented R82 HE PID and its vendor configuration collection. */
-export const RY5088_HID_FILTERS: HIDDeviceFilter[] = [{
-  vendorId: RY5088_VENDOR_ID,
-  productId: RY5088_R82_HE_PRODUCT_ID,
-  usagePage: RY5088_CONFIG_USAGE_PAGE,
-  usage: RY5088_CONFIG_USAGE,
+/** Only the documented Attack Shark R82 HE PID and configuration collection. */
+export const ATTACK_SHARK_HID_FILTERS: HIDDeviceFilter[] = [{
+  vendorId: ATTACK_SHARK_VENDOR_ID,
+  productId: ATTACK_SHARK_R82_HE_PRODUCT_ID,
+  usagePage: ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
+  usage: ATTACK_SHARK_R82_HE_CONFIG_USAGE,
 }];
+/** @deprecated Use ATTACK_SHARK_HID_FILTERS. */
+export const RY5088_HID_FILTERS = ATTACK_SHARK_HID_FILTERS;
 
 /**
  * AULA Bytech V3 / Wireless8K keyboards expose their primary configuration
@@ -247,7 +249,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ARBITER_HID_FILTERS,
   ...ATK_HID_FILTERS,
   ...MCHOSE_HID_FILTERS,
-  ...RY5088_HID_FILTERS,
+  ...ATTACK_SHARK_HID_FILTERS,
   ...AULA_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
   ...REDRAGON_HID_FILTERS,

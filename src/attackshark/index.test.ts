@@ -24,8 +24,8 @@ test("GET_INFOR decodes the captured R82 HE id and revision", () => {
 });
 
 test("GET_INFOR rejects a short or unrelated response", () => {
-  assert.throws(() => ry5088DecodeDeviceInfo(new Uint8Array(7)), /invalid RY5088 identity/);
-  assert.throws(() => ry5088DecodeDeviceInfo(new Uint8Array(8)), /invalid RY5088 identity/);
+  assert.throws(() => ry5088DecodeDeviceInfo(new Uint8Array(7)), /invalid identity/);
+  assert.throws(() => ry5088DecodeDeviceInfo(new Uint8Array(8)), /invalid identity/);
 });
 
 test("actuation read page uses the observed 0xE5 feature-report frame", () => {

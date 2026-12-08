@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Ry5088KeyboardHidClient } from "./hid.ts";
+import { AttackSharkR82HEKeyboardHidClient } from "./hid.ts";
 import { createSupportedClient, deviceBrand } from "../registry.ts";
-import { RY5088_HID_FILTERS, SUPPORTED_HID_FILTERS } from "../vendors.ts";
+import { ATTACK_SHARK_HID_FILTERS, SUPPORTED_HID_FILTERS } from "../vendors.ts";
 
 class FakeR82 {
   vendorId = 0x3151;
@@ -46,11 +46,11 @@ class FakeR82 {
 
 test("the exact R82 HE configuration interface is registered and named after identity confirmation", async () => {
   const fake = new FakeR82();
-  assert.equal(Ry5088KeyboardHidClient.isSupported(fake.hid), true);
-  assert.deepEqual(RY5088_HID_FILTERS, [{ vendorId: 0x3151, productId: 0x502d, usagePage: 0xffff, usage: 2 }]);
+  assert.equal(AttackSharkR82HEKeyboardHidClient.isSupported(fake.hid), true);
+  assert.deepEqual(ATTACK_SHARK_HID_FILTERS, [{ vendorId: 0x3151, productId: 0x502d, usagePage: 0xffff, usage: 2 }]);
   assert.ok(SUPPORTED_HID_FILTERS.some((filter) => filter.vendorId === 0x3151 && filter.productId === 0x502d));
   const client = createSupportedClient(fake.hid);
-  assert.ok(client instanceof Ry5088KeyboardHidClient);
+  assert.ok(client instanceof AttackSharkR82HEKeyboardHidClient);
   assert.equal(deviceBrand(client), "Attack Shark");
   const status = await client.readStatus();
   assert.equal(status.name, "Attack Shark R82 HE");
@@ -63,16 +63,16 @@ test("the exact R82 HE configuration interface is registered and named after ide
 test("the shared vendor ID or a mismatched internal model ID is not enough", async () => {
   const unrelated = new FakeR82();
   unrelated.productId = 0x5030;
-  assert.equal(Ry5088KeyboardHidClient.isSupported(unrelated.hid), false);
+  assert.equal(AttackSharkR82HEKeyboardHidClient.isSupported(unrelated.hid), false);
   unrelated.productId = 0x502d;
   unrelated.deviceId = 2268;
-  const client = new Ry5088KeyboardHidClient(unrelated.hid);
+  const client = new AttackSharkR82HEKeyboardHidClient(unrelated.hid);
   await assert.rejects(client.readStatus(), /unexpected keyboard model/);
 });
 
 test("actuation columns read and write through 0xE5/0x65 with a final commit", async () => {
   const fake = new FakeR82();
-  const client = new Ry5088KeyboardHidClient(fake.hid);
+  const client = new AttackSharkR82HEKeyboardHidClient(fake.hid);
   const values = await client.readActuationTravel();
   assert.equal(values.length, 128);
   assert.ok(values.every((value) => value === 300));
