@@ -23,7 +23,7 @@ import {
   ATTACK_SHARK_R82_HE_DEVICE_ID,
   ATTACK_SHARK_R82_HE_PRODUCT_ID,
   ATTACK_SHARK_VENDOR_ID,
-  type Ry5088KeymapEntry,
+  type AttackSharkKeymapEntry,
   ry5088BuildGetInfo,
   ry5088DecodeDeviceInfo,
 } from "../../attackshark/index.ts";
@@ -115,14 +115,14 @@ export class AttackSharkR82HEKeyboardHidClient {
   }
 
   /** Reads the active profile's base keymap. No keyboard settings are written. */
-  async readKeymap(osLayer = 0): Promise<Ry5088KeymapEntry[]> {
+  async readKeymap(osLayer = 0): Promise<AttackSharkKeymapEntry[]> {
     return this.serialized(async () => {
       if (!this.identityVerified) await this.readStatusInternal();
       await this.open();
       await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildGetProfile());
       const profileView = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
       const profile = ry5088DecodeProfile(new Uint8Array(profileView.buffer, profileView.byteOffset, profileView.byteLength));
-      const entries: Ry5088KeymapEntry[] = [];
+      const entries: AttackSharkKeymapEntry[] = [];
       for (let page = 0; page < RY5088_KEYMAP_PAGE_COUNT; page += 1) {
         await this.device.sendFeatureReport(RY5088_FEATURE_REPORT_ID, ry5088BuildKeymapReadPage(profile, page, osLayer));
         const view = await this.device.receiveFeatureReport(RY5088_FEATURE_REPORT_ID);
@@ -185,3 +185,4 @@ export class AttackSharkR82HEKeyboardHidClient {
 
 /** @deprecated Use AttackSharkR82HEKeyboardHidClient. */
 export { AttackSharkR82HEKeyboardHidClient as Ry5088KeyboardHidClient };
+
