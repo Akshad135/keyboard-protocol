@@ -354,17 +354,22 @@ export class MchoseKeyboardHidClient {
   }
 
   async setBrightness(value: number): Promise<number> {
-    const profile = await this.activeProfileValue();
-    const lighting = await this.readLighting(profile);
-    const confirmed = await this.setLighting(profile, { ...lighting, main: { ...lighting.main, brightness: value } });
+    const confirmed = await this.updateMainLighting((main) => ({ ...main, brightness: value }));
     return confirmed.main.brightness;
   }
 
   async setLightingEffect(id: string): Promise<void> {
     if (!this.lightingEffects().some((effect) => effect.id === id)) throw new RangeError(`Unknown MCHOSE lighting effect "${id}".`);
-    const profile = await this.activeProfileValue();
-    const lighting = await this.readLighting(profile);
-    await this.setLighting(profile, { ...lighting, main: { ...lighting.main, effect: Number(id) } });
+    await this.updateMainLighting((main) => ({ ...main, effect: Number(id) }));
+  }
+
+  private async updateMainLighting(change: (main: MchoseLighting["main"]) => MchoseLighting["main"]): Promise<MchoseLighting> {
+    let confirmed: Uint8Array | null = null;
+    await this.updateFuncConfig(await this.activeProfileValue(), (config) => {
+      const lighting = decodeMchoseLighting(config);
+      return mchoseConfigWithLighting(config, { ...lighting, main: change(lighting.main) });
+    }, (bytes) => { confirmed = bytes; });
+    return decodeMchoseLighting(confirmed!);
   }
 
   private lightingEffects(): { id: string; label: string }[] {

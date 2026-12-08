@@ -357,10 +357,10 @@ test("AulaKeyboardHidClient reads full HERO 68 XS status and recovers from a dro
 
 test("AulaKeyboardHidClient sets brightness and effect while keeping the other lighting values", async () => {
   const { hid } = createFakeAulaDevice();
+  const before = (await new AulaKeyboardHidClient(hid).readStatus()).aula?.mainLighting;
   const client = new AulaKeyboardHidClient(hid);
-  const before = (await client.readStatus()).aula?.mainLighting;
-  assert.equal(await client.setBrightness(7), 7);
-  await client.setLightingEffect("2");
+  const [brightness] = await Promise.all([client.setBrightness(7), client.setLightingEffect("2")]);
+  assert.equal(brightness, 7);
   const after = (await client.readStatus()).aula?.mainLighting;
   assert.equal(after?.brightness, 7);
   assert.equal(after?.mode, 2);

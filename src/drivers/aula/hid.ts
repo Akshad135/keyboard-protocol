@@ -324,25 +324,28 @@ export class AulaKeyboardHidClient {
    */
   async setLighting(zone: AulaLightingZone, state: AulaLightingState): Promise<AulaLightingState> {
     const data = encodeAulaLighting(zone, state);
-    const param = zone === "main" ? AULA_PARAM.mainLighting : AULA_PARAM.sideLighting;
     return this.run(async () => {
       await this.ensureVerifiedModel();
-      await this.exchange({ cmd: AULA_COMMAND.writeParam, param, data });
-      const check = await this.exchange({ cmd: AULA_COMMAND.readParam, param });
-      const actual = decodeAulaLighting(check.payload.length >= 7 ? check.payload : check.data.subarray(0, 7));
-      if (actual.mode !== state.mode) {
-        throw new Error(`AULA ${zone} lighting mode write did not persist (expected ${state.mode}, read ${actual.mode}).`);
-      }
-      return actual;
+      return this.writeLightingNow(zone, state, data);
     });
+  }
+
+  private async writeLightingNow(zone: AulaLightingZone, state: AulaLightingState, data = encodeAulaLighting(zone, state)): Promise<AulaLightingState> {
+    const param = zone === "main" ? AULA_PARAM.mainLighting : AULA_PARAM.sideLighting;
+    await this.exchange({ cmd: AULA_COMMAND.writeParam, param, data });
+    const check = await this.exchange({ cmd: AULA_COMMAND.readParam, param });
+    const actual = decodeAulaLighting(check.payload.length >= 7 ? check.payload : check.data.subarray(0, 7));
+    if (actual.mode !== state.mode) {
+      throw new Error(`AULA ${zone} lighting mode write did not persist (expected ${state.mode}, read ${actual.mode}).`);
+    }
+    return actual;
   }
 
   async setBrightness(value: number): Promise<number> {
     if (!Number.isInteger(value) || value < 0 || value > AULA_MAIN_LIGHTING_MAX_BRIGHTNESS) {
       throw new RangeError(`AULA brightness must be a whole number from 0 to ${AULA_MAIN_LIGHTING_MAX_BRIGHTNESS}.`);
     }
-    const main = await this.readMainLighting();
-    const actual = await this.setLighting("main", { ...main, brightness: value });
+    const actual = await this.updateMainLighting((main) => ({ ...main, brightness: value }));
     if (actual.brightness !== value) {
       throw new Error(`AULA brightness write did not persist (expected ${value}, read ${actual.brightness}).`);
     }
@@ -353,15 +356,15 @@ export class AulaKeyboardHidClient {
     if (!AULA_MAIN_LIGHTING_EFFECTS.some((effect) => effect.id === id)) {
       throw new RangeError(`Unknown AULA lighting effect "${id}".`);
     }
-    const main = await this.readMainLighting();
-    await this.setLighting("main", { ...main, mode: Number(id) });
+    await this.updateMainLighting((main) => ({ ...main, mode: Number(id) }));
   }
 
-  private async readMainLighting(): Promise<AulaLightingState> {
+  private updateMainLighting(change: (main: AulaLightingState) => AulaLightingState): Promise<AulaLightingState> {
     return this.run(async () => {
+      await this.ensureVerifiedModel();
       const reply = await this.exchange({ cmd: AULA_COMMAND.readParam, param: AULA_PARAM.mainLighting });
       if (reply.len < 7) throw new Error("The AULA keyboard did not report its main lighting.");
-      return decodeAulaLighting(reply.payload);
+      return this.writeLightingNow("main", change(decodeAulaLighting(reply.payload)));
     });
   }
 

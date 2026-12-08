@@ -222,8 +222,8 @@ test("shared brightness and effect setters keep the other light values", async (
   const device = new FakeArbiterKeyboard();
   const client = new ArbiterKeyboardHidClient(device.hid);
   const before = await client.readLightEffect();
-  assert.equal(await client.setBrightness(90), 90);
-  await client.setLightingEffect("5");
+  const [brightness] = await Promise.all([client.setBrightness(90), client.setLightingEffect("5")]);
+  assert.equal(brightness, 90);
   let light = await client.readLightEffect();
   assert.deepEqual([light.on, light.effect, light.brightness, light.speed], [true, 5, 90, before.speed]);
   await client.setLightingEffect("off");

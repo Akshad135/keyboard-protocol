@@ -250,18 +250,24 @@ export class ArbiterKeyboardHidClient {
 
   /** Write the light effect and confirm it by reading it back. */
   setLightEffect(light: ArbiterLightEffect): Promise<ArbiterLightEffect> {
-    return this.serialized(async () => {
-      const frame = encodeArbiterLightEffectWrite(light);
-      const ack = await this.exchange(ARBITER_COMMAND.setLightEffect, frame);
-      if (decodeArbiterWriteAck(ack, ARBITER_COMMAND.setLightEffect) === null) {
-        throw new Error("The Arbiter keyboard did not acknowledge the light effect.");
-      }
-      const confirmed = await this.readLight();
-      const sent = frame.slice(4, 4 + 26);
-      const echoed = encodeArbiterLightEffectWrite(confirmed).slice(4, 4 + 26);
-      if (sent.some((byte, i) => byte !== echoed[i])) throw new Error("The Arbiter keyboard did not retain the light effect.");
-      return confirmed;
-    });
+    return this.serialized(() => this.writeLight(light));
+  }
+
+  private async writeLight(light: ArbiterLightEffect): Promise<ArbiterLightEffect> {
+    const frame = encodeArbiterLightEffectWrite(light);
+    const ack = await this.exchange(ARBITER_COMMAND.setLightEffect, frame);
+    if (decodeArbiterWriteAck(ack, ARBITER_COMMAND.setLightEffect) === null) {
+      throw new Error("The Arbiter keyboard did not acknowledge the light effect.");
+    }
+    const confirmed = await this.readLight();
+    const sent = frame.slice(4, 4 + 26);
+    const echoed = encodeArbiterLightEffectWrite(confirmed).slice(4, 4 + 26);
+    if (sent.some((byte, i) => byte !== echoed[i])) throw new Error("The Arbiter keyboard did not retain the light effect.");
+    return confirmed;
+  }
+
+  private updateLight(change: (light: ArbiterLightEffect) => ArbiterLightEffect): Promise<ArbiterLightEffect> {
+    return this.serialized(async () => this.writeLight(change(await this.readLight())));
   }
 
   private async readKeyBindingTable(): Promise<ArbiterKeyBinding[]> {
@@ -321,14 +327,12 @@ export class ArbiterKeyboardHidClient {
 
   /** Switch the active on-board profile. The keyboard only acknowledges it; there is no read-back command. */
   async setBrightness(value: number): Promise<number> {
-    const light = await this.readLightEffect();
-    return (await this.setLightEffect({ ...light, brightness: value })).brightness;
+    return (await this.updateLight((light) => ({ ...light, brightness: value }))).brightness;
   }
 
   async setLightingEffect(id: string): Promise<void> {
     if (!ARBITER_SHARED_EFFECTS.some((effect) => effect.id === id)) throw new RangeError(`Unknown Arbiter lighting effect "${id}".`);
-    const light = await this.readLightEffect();
-    await this.setLightEffect(id === "off" ? { ...light, on: false } : { ...light, on: true, effect: Number(id) });
+    await this.updateLight((light) => (id === "off" ? { ...light, on: false } : { ...light, on: true, effect: Number(id) }));
   }
 
   async setActiveProfile(slot: number): Promise<number> {

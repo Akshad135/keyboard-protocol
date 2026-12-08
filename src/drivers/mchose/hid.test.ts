@@ -228,8 +228,8 @@ test("shared controls act on the active profile and report through status", asyn
   assert.ok(status.lightingEffects?.some((effect) => effect.label === "Breath"));
   assert.equal(status.lightingEffects?.some((effect) => effect.label === "Custom"), false);
   assert.equal(await client.setPollingRate(1000), 1000);
-  assert.equal(await client.setBrightness(40), 40);
-  await client.setLightingEffect("4");
+  const [brightness] = await Promise.all([client.setBrightness(40), client.setLightingEffect("4")]);
+  assert.equal(brightness, 40);
   const lighting = await client.readLighting(profile);
   assert.deepEqual([lighting.main.brightness, lighting.main.effect], [40, 4]);
   assert.equal((await client.readStatus()).pollingRateHz, 1000);
