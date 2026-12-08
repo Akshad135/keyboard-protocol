@@ -67,6 +67,12 @@ import {
   AULA_PRODUCTS,
   AULA_VENDOR_ID,
 } from "@openmouse/keyboard-protocol/aula";
+import {
+  HOLTEK_CONFIG_USAGE,
+  HOLTEK_CONFIG_USAGE_PAGE,
+  HOLTEK_PRODUCTS,
+  HOLTEK_VENDOR_ID,
+} from "@openmouse/keyboard-protocol/holtek";
 
 export const VENDOR_ID = {
   kochi: KOCHI_VENDOR_ID,
@@ -81,6 +87,7 @@ export const VENDOR_ID = {
   arbiterAlt: ARBITER_VENDOR_ID_ALT,
   mchose: MCHOSE_KEYBOARD_VENDOR_ID,
   aula: AULA_VENDOR_ID,
+  holtek: HOLTEK_VENDOR_ID,
 } as const;
 
 // Match the two command-capable collections rather than enumerating every
@@ -241,6 +248,14 @@ export const GLORIOUS_HID_FILTERS: HIDDeviceFilter[] = GLORIOUS_MODELS.map((mode
  */
 export const VIA_HID_FILTERS: HIDDeviceFilter[] = [{ usagePage: VIA_USAGE_PAGE, usage: VIA_USAGE }];
 
+/** Holtek HT keyboards (e.g. Cosmic Byte CB-GK-31 Artemis) on usage page 0xFF01, usage 0x01. */
+export const HOLTEK_HID_FILTERS: HIDDeviceFilter[] = HOLTEK_PRODUCTS.map(({ vendorId, productId }) => ({
+  vendorId,
+  productId,
+  usagePage: HOLTEK_CONFIG_USAGE_PAGE,
+  usage: HOLTEK_CONFIG_USAGE,
+}));
+
 /** Redragon M484 candidate interface. The open handshake selects the supported product. */
 export const REDRAGON_HID_FILTERS: HIDDeviceFilter[] = [{
   vendorId: M484_VENDOR_ID, productId: M484_USB_PRODUCT_ID, usagePage: M484_USAGE_PAGE, usage: M484_USAGE,
@@ -260,6 +275,7 @@ export const SUPPORTED_HID_FILTERS: HIDDeviceFilter[] = [
   ...ATTACK_SHARK_HID_FILTERS,
   ...AULA_HID_FILTERS,
   ...GLORIOUS_HID_FILTERS,
+  ...HOLTEK_HID_FILTERS,
   ...REDRAGON_HID_FILTERS,
   ...VIA_HID_FILTERS,
 ];

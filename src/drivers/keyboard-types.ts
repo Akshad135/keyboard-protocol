@@ -226,6 +226,7 @@ export interface ViaStatus {
 }
 
 export interface KeyboardStatus {
+  holtek?: import("../holtek/index.js").HoltekKeyboardState;
   m484?: M484Identification & { configuration: M484Configuration; writable: boolean };
   /** HB68 Windows/Mac mode, verified through both mode queries. */
   kochi?: { systemMode: import("../kochi/index.js").KochiSystemMode };

@@ -93,6 +93,10 @@
     "./aula": {
       "types": "./dist/aula/index.d.ts",
       "import": "./dist/aula/index.js"
+    },
+    "./holtek": {
+      "types": "./dist/holtek/index.d.ts",
+      "import": "./dist/holtek/index.js"
     }
   },
   "scripts": {
