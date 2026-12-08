@@ -152,6 +152,9 @@ test("status reads identity, travel, light and SuperTap and releases the listene
   assert.equal(status.profileCount, 1);
   assert.equal(status.arbiter?.travel?.length, KEYS);
   assert.equal(status.arbiter?.light?.effect, 2);
+  assert.equal(status.brightness?.value, status.arbiter?.light?.brightness);
+  assert.equal(status.lightingEffects?.length, 17);
+  assert.equal(status.lightingEffect, status.arbiter?.light?.on ? "2" : "off");
   assert.equal(status.arbiter?.userMode?.keyIndex[0], 3);
   assert.equal(status.arbiter?.verified, false);
   assert.match(status.ui?.statusNote ?? "", /not been tested/);
@@ -212,6 +215,22 @@ test("a keyboard that ignores a travel write is reported, not trusted", async ()
   const device = new FakeArbiterKeyboard(); device.forgetWrites = true;
   const client = new ArbiterKeyboardHidClient(device.hid);
   await assert.rejects(client.setKeyTravel([{ index: 0, make: 4 }]), /did not retain/);
+  await client.close();
+});
+
+test("shared brightness and effect setters keep the other light values", async () => {
+  const device = new FakeArbiterKeyboard();
+  const client = new ArbiterKeyboardHidClient(device.hid);
+  const before = await client.readLightEffect();
+  const [brightness] = await Promise.all([client.setBrightness(90), client.setLightingEffect("5")]);
+  assert.equal(brightness, 90);
+  let light = await client.readLightEffect();
+  assert.deepEqual([light.on, light.effect, light.brightness, light.speed], [true, 5, 90, before.speed]);
+  await client.setLightingEffect("off");
+  light = await client.readLightEffect();
+  assert.equal(light.on, false);
+  await assert.rejects(client.setLightingEffect("16"), RangeError);
+  assert.equal(await client.setActiveProfile(0), 0);
   await client.close();
 });
 

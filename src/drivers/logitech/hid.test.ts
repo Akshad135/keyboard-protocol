@@ -361,6 +361,9 @@ test("the Logitech client reads identity, battery, report rate and brightness ov
   assert.equal(status.logitech?.lighting?.rgbZones[0]?.effects.length, 2);
   assert.equal((await client.readControls())?.length, 2);
   assert.equal(status.logitech?.brightness?.max, 1000);
+  assert.equal(status.pollingRateHz, 1000);
+  assert.deepEqual(status.supportedPollingRates, [125, 250, 500, 1000, 8000]);
+  assert.deepEqual(status.brightness, { value: 500, min: status.logitech?.brightness?.min, max: 1000 });
   await client.close();
 });
 

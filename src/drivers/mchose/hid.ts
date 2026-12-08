@@ -1,5 +1,7 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
+  MCHOSE_BRIGHTNESS_MAX,
+  MCHOSE_LIGHT_OFF,
   MCHOSE_BASE_SIZE,
   MCHOSE_COMMAND,
   MCHOSE_CONFIG_USAGE,
@@ -338,10 +340,49 @@ export class MchoseKeyboardHidClient {
     });
   }
 
-  setPollingRate(profile: number, hz: number): Promise<MchosePerformance> {
+  setPollingRate(hz: number): Promise<number>;
+  setPollingRate(profile: number, hz: number): Promise<MchosePerformance>;
+  async setPollingRate(first: number, second?: number): Promise<number | MchosePerformance> {
+    if (second === undefined) {
+      const performance = await this.setPollingRate(await this.activeProfileValue(), first);
+      if (performance.pollingHz !== first) throw new Error("The MCHOSE keyboard did not confirm the polling rate.");
+      return first;
+    }
     const product = this.requireProduct();
-    if (!product.pollingRatesHz.includes(hz)) return Promise.reject(new RangeError(`${product.name} does not offer ${hz} Hz.`));
-    return this.updateFuncConfig(profile, (config) => mchoseConfigWithPollingRate(config, hz));
+    if (!product.pollingRatesHz.includes(second)) throw new RangeError(`${product.name} does not offer ${second} Hz.`);
+    return this.updateFuncConfig(first, (config) => mchoseConfigWithPollingRate(config, second));
+  }
+
+  async setBrightness(value: number): Promise<number> {
+    const confirmed = await this.updateMainLighting((main) => ({ ...main, brightness: value }));
+    return confirmed.main.brightness;
+  }
+
+  async setLightingEffect(id: string): Promise<void> {
+    if (!this.lightingEffects().some((effect) => effect.id === id)) throw new RangeError(`Unknown MCHOSE lighting effect "${id}".`);
+    await this.updateMainLighting((main) => ({ ...main, effect: Number(id) }));
+  }
+
+  private async updateMainLighting(change: (main: MchoseLighting["main"]) => MchoseLighting["main"]): Promise<MchoseLighting> {
+    let confirmed: Uint8Array | null = null;
+    await this.updateFuncConfig(await this.activeProfileValue(), (config) => {
+      const lighting = decodeMchoseLighting(config);
+      return mchoseConfigWithLighting(config, { ...lighting, main: change(lighting.main) });
+    }, (bytes) => { confirmed = bytes; });
+    return decodeMchoseLighting(confirmed!);
+  }
+
+  private lightingEffects(): { id: string; label: string }[] {
+    const model = mchoseModel(this.requireProduct().productId);
+    if (!model) return [];
+    return [
+      ...model.effects.main.filter((effect) => effect.name !== "Custom").map((effect) => ({ id: String(effect.value), label: effect.name })),
+      { id: String(MCHOSE_LIGHT_OFF), label: "Off" },
+    ];
+  }
+
+  private async activeProfileValue(): Promise<number> {
+    return (await this.serialized(() => this.readBaseValue())).activeProfile;
   }
 
   setWinLock(profile: number, locked: boolean): Promise<MchosePerformance> {
@@ -834,6 +875,12 @@ export class MchoseKeyboardHidClient {
         profileCount: base?.profileCount ?? null,
         profileNames: profileNames ?? [],
         mchose,
+        pollingRateHz: mchose.performance?.pollingHz ?? null,
+        supportedPollingRates: mchose.performance ? [...product.pollingRatesHz].sort((a, b) => a - b) : [],
+        brightness: mchose.lighting ? { value: mchose.lighting.main.brightness, min: 0, max: MCHOSE_BRIGHTNESS_MAX } : null,
+        lightingEffects: mchose.lighting ? this.lightingEffects() : [],
+        lightingEffect: mchose.lighting && this.lightingEffects().some((effect) => effect.id === String(mchose.lighting!.main.effect))
+          ? String(mchose.lighting.main.effect) : null,
       };
     });
   }

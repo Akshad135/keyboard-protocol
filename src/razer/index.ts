@@ -328,6 +328,16 @@ export function decodeRazerBrightness(args: Uint8Array): number | null {
 }
 
 
+export const RAZER_LIGHTING_EFFECTS: readonly { id: string; label: string; effect: RazerMatrixEffect }[] = [
+  { id: "off", label: "Lights off", effect: { kind: "off" } },
+  { id: "spectrum", label: "Spectrum", effect: { kind: "spectrum" } },
+  { id: "waveLeft", label: "Wave left", effect: { kind: "wave", direction: 1 } },
+  { id: "waveRight", label: "Wave right", effect: { kind: "wave", direction: 2 } },
+  { id: "breathing", label: "Breathing", effect: { kind: "breathing" } },
+  { id: "static", label: "Static white", effect: { kind: "static", red: 255, green: 255, blue: 255 } },
+  { id: "reactive", label: "Reactive white", effect: { kind: "reactive", speed: 1, red: 255, green: 255, blue: 255 } },
+];
+
 export type RazerMatrixEffect =
   | { kind: "off" }
   | { kind: "static"; red: number; green: number; blue: number }

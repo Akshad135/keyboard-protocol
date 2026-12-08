@@ -195,6 +195,11 @@ export class KeychronHidClient {
   }
 
   /** Switch the board's active profile slot. */
+  async setActiveProfile(slot: number): Promise<number> {
+    await this.selectProfile(slot);
+    return slot;
+  }
+
   selectProfile(slot: number): Promise<void> {
     return this.serialized(async () => {
       const info = await this.profilesInfo();

@@ -217,6 +217,26 @@ test("polling rate and Windows lock rewrite one profile's config and confirm it"
   await assert.rejects(client.setPollingRate(1, 16000), RangeError);
 });
 
+test("shared controls act on the active profile and report through status", async () => {
+  const fake = new FakeMchoseKeyboard();
+  for (const config of fake.config) { config[10] = 2; config[26] = 2; }
+  const client = new MchoseKeyboardHidClient(fake.hid);
+  const status = await client.readStatus();
+  const profile = status.activeProfile ?? 0;
+  assert.ok(status.supportedPollingRates?.length);
+  assert.equal(status.brightness?.max, 100);
+  assert.ok(status.lightingEffects?.some((effect) => effect.label === "Breath"));
+  assert.equal(status.lightingEffects?.some((effect) => effect.label === "Custom"), false);
+  assert.equal(await client.setPollingRate(1000), 1000);
+  const [brightness] = await Promise.all([client.setBrightness(40), client.setLightingEffect("4")]);
+  assert.equal(brightness, 40);
+  const lighting = await client.readLighting(profile);
+  assert.deepEqual([lighting.main.brightness, lighting.main.effect], [40, 4]);
+  assert.equal((await client.readStatus()).pollingRateHz, 1000);
+  await assert.rejects(client.setLightingEffect("0"), RangeError);
+  await assert.rejects(client.setBrightness(101), RangeError);
+});
+
 test("debug mode streams key reports to listeners while replies still resolve", async () => {
   const fake = new FakeMchoseKeyboard();
   const client = new MchoseKeyboardHidClient(fake.hid);

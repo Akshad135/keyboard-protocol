@@ -205,6 +205,12 @@ export interface WuqueMacroRead {
   events: WuqueMacroEvent[];
 }
 
+
+function wuqueRateHz(name: string | null): number | null {
+  const match = name ? /^r(\d+)(k?)hz$/.exec(name) : null;
+  return match ? Number(match[1]) * (match[2] ? 1000 : 1) : null;
+}
+
 export class WuqueHidClient {
   readonly device: HIDDevice;
 
@@ -312,6 +318,8 @@ export class WuqueHidClient {
     if (info) lines.push(`App ${info.appVersion} · PCB ${info.pcbVersion}`);
     if (info?.sn) lines.push(`Serial: ${info.sn}`);
     const wuque: WuqueStatus = { device, global, keys: null, lighting: null, macros: null };
+    const rateNames = await this.readReportRates().catch(() => [] as (string | null)[]);
+    const currentRate = await this.readReportRate().catch(() => null);
     return {
       brand: "Wuque Studio",
       name,
@@ -333,6 +341,8 @@ export class WuqueHidClient {
       profileCount: 4,
       profileNames: [],
       wuque,
+      pollingRateHz: wuqueRateHz(currentRate),
+      supportedPollingRates: rateNames.flatMap((rate) => wuqueRateHz(rate) ?? []).sort((a, b) => a - b),
     };
   }
 
@@ -600,6 +610,20 @@ export class WuqueHidClient {
   }
 
   /** `[2,5,2,rate]` polling-rate write. True when the board acknowledged. */
+  async setPollingRate(hz: number): Promise<number> {
+    const name = (await this.readReportRates()).find((key) => wuqueRateHz(key) === hz) as keyof typeof WUQUE_REPORT_RATE | undefined;
+    if (!name || !(name in WUQUE_REPORT_RATE)) throw new RangeError(`This keyboard can't be set to ${hz} Hz.`);
+    if (!(await this.writeReportRate(name))) throw new Error("The keyboard did not accept the polling rate.");
+    const confirmed = wuqueRateHz(await this.readReportRate());
+    if (confirmed !== hz) throw new Error(`The keyboard still reports ${confirmed ?? "no"} Hz.`);
+    return confirmed;
+  }
+
+  async setActiveProfile(slot: number): Promise<number> {
+    await this.writeConfigSwitch(slot);
+    return slot;
+  }
+
   async writeReportRate(rate: number | keyof typeof WUQUE_REPORT_RATE): Promise<boolean> {
     await this.open();
     const reply = await this.writeFrame(
