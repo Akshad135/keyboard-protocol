@@ -319,3 +319,56 @@ test("saveProfile defaults to the cached slot and refuses a cross-slot overwrite
   assert.equal(saved.live, false);
   await client.close();
 });
+
+test("updateProfileSlot edits one slot without any live frame and verifies the write", async () => {
+  const device = new FakeSteelSeriesKeyboard();
+  const client = new SteelSeriesKeyboardHidClient(device as unknown as HIDDevice);
+  const saved = await client.updateProfileSlot(2, { usages: [0x1a, 0x04], tenthsMm: 12, releaseMode: 3, rapidTriggerSensitivity: 9, rapidTapEnabled: true });
+  assert.equal(saved.slot, 2);
+  assert.equal(saved.live, false);
+  for (const usage of [0x1a, 0x04]) {
+    const key = saved.keys.find((entry) => entry.usage === usage);
+    assert.deepEqual([key?.tenthsMm, key?.releaseMode, key?.rapidTriggerSensitivity], [12, 3, 9]);
+  }
+  assert.equal(saved.keys.find((entry) => entry.usage === 0x16)?.releaseMode, 0);
+  assert.equal(saved.rapidTapEnabled, true);
+  const live = device.frames.filter((frame) => frame.data[0] === 0x38);
+  assert.equal(live.length, 0, "no live hall, release, sensitivity or Rapid Tap frame");
+  const writes = device.frames.filter((frame) => frame.kind === "feature" && frame.data[0] === 0x03 && frame.data[1] === 0x01);
+  assert.equal(writes.length, 25);
+  const fsOpen = device.frames.find((frame) => frame.kind === "output" && frame.data[0] !== 0x90);
+  assert.ok(fsOpen?.data.includes(0x82), "the file for slot 2 is opened");
+  await client.close();
+});
+
+test("updateProfileSlot rejects bad input before touching the keyboard", async () => {
+  const device = new FakeSteelSeriesKeyboard();
+  const client = new SteelSeriesKeyboardHidClient(device as unknown as HIDDevice);
+  await assert.rejects(client.updateProfileSlot(5, { rapidTapEnabled: true }), /slot out of range/);
+  await assert.rejects(client.updateProfileSlot(0, { tenthsMm: 12 }), /Name the keys/);
+  await assert.rejects(client.updateProfileSlot(0, { usages: [0x1a], tenthsMm: 41 }), /tenths/);
+  await assert.rejects(client.updateProfileSlot(0, { usages: [0x1a], releaseMode: 1 as never }), /release mode/);
+  await assert.rejects(client.updateProfileSlot(0, { usages: [0x1a], rapidTriggerSensitivity: 256 }), /Sensitivity/);
+  await assert.rejects(client.updateProfileSlot(0, { usages: [0x3a], tenthsMm: 12 }), /no analog switch/);
+  assert.equal(device.frames.length, 0);
+  const wireless = new FakeSteelSeriesKeyboard();
+  wireless.productId = 0x1630;
+  await assert.rejects(new SteelSeriesKeyboardHidClient(wireless as unknown as HIDDevice).updateProfileSlot(0, { rapidTapEnabled: true }), /slot out of range/);
+  await client.close();
+});
+
+test("updateProfileSlot keeps pending live edits for later live setters and saveProfile", async () => {
+  const device = new FakeSteelSeriesKeyboard();
+  const client = new SteelSeriesKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setActuation([0x1a], 10);
+  await client.updateProfileSlot(2, { usages: [0x1a], tenthsMm: 20 });
+  await assert.rejects(client.updateProfileSlot(2, { rapidTapEnabled: true, usages: [0x3a] }), /no analog switch/);
+  const live = await client.setActuation([0x04], 12);
+  assert.equal(live.slot, 0);
+  assert.equal(live.live, true);
+  assert.equal(live.keys.find((entry) => entry.usage === 0x1a)?.tenthsMm, 10, "W keeps its live 1.0 mm");
+  const saved = await client.saveProfile();
+  assert.equal(saved.slot, 0);
+  assert.equal(saved.keys.find((entry) => entry.usage === 0x1a)?.tenthsMm, 10);
+  await client.close();
+});

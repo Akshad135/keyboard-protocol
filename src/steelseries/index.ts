@@ -154,6 +154,15 @@ export interface SteelSeriesAnalogKey {
   rapidTriggerSensitivity: number;
 }
 
+/** A slot-only edit for `updateProfileSlot`: the listed keys get every given value. */
+export interface SteelSeriesSlotChange {
+  usages?: readonly number[];
+  tenthsMm?: number;
+  releaseMode?: SteelSeriesReleaseMode;
+  rapidTriggerSensitivity?: number;
+  rapidTapEnabled?: boolean;
+}
+
 export interface SteelSeriesApexProfile {
   slot: number;
   /** Whether the source blob's CRC matched when it was read. */
