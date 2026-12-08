@@ -146,6 +146,12 @@ export class RedragonM484HidClient {
     return this.run(() => this.session.setLightingBrightness(brightness));
   }
 
+  async setBrightness(value: number): Promise<number> {
+    const confirmed = await this.setLightingBrightness(value);
+    if (confirmed.brightness !== value) throw new Error("The keyboard did not confirm the brightness.");
+    return confirmed.brightness;
+  }
+
   readAntiShake(): Promise<number> {
     return this.run(() => this.session.readAntiShake());
   }
@@ -194,12 +200,18 @@ export class RedragonM484HidClient {
   async readStatus(): Promise<KeyboardStatus> {
     const { identity, model } = await this.readIdentity();
     const configuration = await this.readConfiguration();
-    const { canWriteM484Configuration } = await import("../../redragon/models.ts");
+    const { canWriteM484Configuration, m484WritableLighting, m484WritablePollingRates } = await import("../../redragon/models.ts");
+    const brightnessWritable = m484WritableLighting(identity, configuration.lighting.effect).fields.includes("brightness");
     return {
       brand: "Redragon", name: model.name, connectionType: "Wired", connectionDetail: "USB",
       firmware: [identity.firmware, identity.build], firmwareVersion: identity.firmware, serial: null, layout: "ANSI",
       activeProfile: null, profileCount: null, profileNames: [], ui: { family: "redragon" },
       m484: { identity, model, configuration, writable: canWriteM484Configuration(identity) },
+      pollingRateHz: configuration.pollingRateHz,
+      supportedPollingRates: [...m484WritablePollingRates(identity)].sort((a, b) => a - b),
+      brightness: brightnessWritable
+        ? { value: configuration.lighting.brightness, min: 0, max: configuration.lightingModes.maxBrightness }
+        : null,
     };
   }
 }

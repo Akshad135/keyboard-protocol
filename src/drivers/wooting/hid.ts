@@ -682,6 +682,10 @@ export class WootingHidClient {
    * the fake (which tracks the active slot) until multi-profile hardware
    * confirms it live.
    */
+  setActiveProfile(slot: number): Promise<number> {
+    return this.switchProfile(slot);
+  }
+
   async switchProfile(slot: number): Promise<number> {
     await this.open();
     const [init, activate, reload] = encodeWootingProfileSwitch(slot, { multiReport: this.multiReport() });

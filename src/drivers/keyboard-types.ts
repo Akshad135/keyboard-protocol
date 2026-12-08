@@ -79,7 +79,7 @@ export interface KeyboardCommonControls {
   setPollingRate?(hz: number): Promise<number>;
   setBrightness?(value: number): Promise<number>;
   setLightingEffect?(id: string): Promise<void>;
-  setActiveProfile?(slot: number): Promise<number>;
+  setActiveProfile?(slot: number): Promise<unknown>;
 }
 
 /** Decoded actuation for the active profile (0x27) plus global settings (0x33). */

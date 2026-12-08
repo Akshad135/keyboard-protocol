@@ -148,6 +148,8 @@ test("readStatus reports the board identity captured on hardware", async () => {
   assert.equal(status.name, "BABAO60 HE");
   assert.equal(status.firmwareVersion, "1.2.1.0");
   assert.equal(status.serial, "123456789101112");
+  assert.equal(status.pollingRateHz, 8000);
+  assert.deepEqual(status.supportedPollingRates, [250, 500, 1000, 2000, 4000, 8000]);
   assert.equal(status.connectionType, "Wired");
   assert.equal(status.activeProfile, 0);
   assert.equal(status.profileCount, 4);

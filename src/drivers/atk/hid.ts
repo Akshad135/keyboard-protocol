@@ -1,5 +1,6 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
+  ATK_REPORT_RATES,
   ATK_ADVANCED_MODE, ATK_CONFIG_USAGE, ATK_SLEEP_NEVER, ATK_CONFIG_USAGE_PAGE, ATK_REPORT_ID, ATK_VENDOR_ID,
   atkBuildClearAdvancedKey, atkBuildGetAdvancedKey, atkBuildGetDeadZone, atkBuildGetFeature, atkBuildGetFirmware,
   atkBuildGetFlag, atkBuildGetKeyLight, atkBuildGetKeymapChunk, atkBuildGetKeyRapidTrigger, atkBuildGetKeyTravel,
@@ -175,8 +176,14 @@ export class AtkKeyboardHidClient {
         profileNames: [],
         ui: { family: "atk", defaultDisplayName: product.name },
         atk,
+        pollingRateHz: atk.reportRate,
+        supportedPollingRates: ATK_REPORT_RATES.map(([hz]) => hz).sort((a, b) => a - b),
       };
     });
+  }
+
+  setPollingRate(hz: number): Promise<number> {
+    return this.setReportRate(hz);
   }
 
   setReportRate(hz: number): Promise<number> {

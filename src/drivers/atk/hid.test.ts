@@ -133,6 +133,8 @@ test("readStatus reads identity and settings from the custom channels", async ()
   assert.equal(status.atk?.feature?.nkro, 2);
   assert.deepEqual(status.atk?.travelLimits, { travelMax: 3.4, travelMin: 0.1, travelStep: 0.02, rtMax: 3.4, rtMin: 0.001, rtStep: 0.001 });
   assert.deepEqual(status.atk?.light, { effect: 6, speed: 3, color: [10, 20, 30], brightness: 200, colorful: true });
+  assert.equal(status.pollingRateHz, 2000);
+  assert.deepEqual(status.supportedPollingRates, [1000, 2000, 4000, 8000]);
 });
 
 test("a 2.4G variant is reported as wireless", async () => {

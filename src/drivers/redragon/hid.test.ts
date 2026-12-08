@@ -108,10 +108,12 @@ test("read-only configuration follows sparse addresses and rejects asynchronous 
   });
   const client = new RedragonM484HidClient(device.asHid());
   await Promise.all([client.open(), client.open()]);
-  const { m484 } = await client.readStatus();
+  const status = await client.readStatus();
+  const { m484 } = status;
   assert.equal(m484?.identity.product, "7272USZAXNHJHERGB");
   assert.equal(m484?.configuration.capabilities.pollingRate, false);
   assert.equal(m484?.configuration.pollingRateHz, 8000);
+  assert.equal(status.pollingRateHz, 8000);
   assert.equal(m484?.configuration.sideLighting, null);
   assert.deepEqual(m484?.configuration.fnMask, [0]);
   assert.equal(m484?.configuration.keys.length, 81);

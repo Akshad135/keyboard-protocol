@@ -1,5 +1,6 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
+  ARBITER_LIGHT_EFFECTS,
   ARBITER_COMMAND,
   ARBITER_KEYS_PER_PACKET,
   ARBITER_PRODUCTS,
@@ -37,6 +38,12 @@ import {
 const REPLY_TIMEOUT_MS = 1500;
 
 /** Arbiter Studio keyboards on their vendor configuration collection (usage page 0xFF01/0xFF02). */
+
+const ARBITER_SHARED_EFFECTS = [
+  { id: "off", label: "Off" },
+  ...ARBITER_LIGHT_EFFECTS.map((name, effect) => ({ id: String(effect), label: name.replace(/_/g, " ") })),
+];
+
 export class ArbiterKeyboardHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
@@ -313,6 +320,22 @@ export class ArbiterKeyboardHidClient {
   }
 
   /** Switch the active on-board profile. The keyboard only acknowledges it; there is no read-back command. */
+  async setBrightness(value: number): Promise<number> {
+    const light = await this.readLightEffect();
+    return (await this.setLightEffect({ ...light, brightness: value })).brightness;
+  }
+
+  async setLightingEffect(id: string): Promise<void> {
+    if (!ARBITER_SHARED_EFFECTS.some((effect) => effect.id === id)) throw new RangeError(`Unknown Arbiter lighting effect "${id}".`);
+    const light = await this.readLightEffect();
+    await this.setLightEffect(id === "off" ? { ...light, on: false } : { ...light, on: true, effect: Number(id) });
+  }
+
+  async setActiveProfile(slot: number): Promise<number> {
+    await this.setBoardProfile(slot);
+    return slot;
+  }
+
   setBoardProfile(profile: number): Promise<void> {
     return this.serialized(async () => {
       const frame = encodeArbiterBoardProfile(profile, this.requireProduct().profiles);
@@ -414,6 +437,9 @@ export class ArbiterKeyboardHidClient {
         profileCount: product.profiles,
         profileNames: [],
         arbiter,
+        brightness: light ? { value: light.brightness, min: 0, max: 255 } : null,
+        lightingEffects: light ? ARBITER_SHARED_EFFECTS : [],
+        lightingEffect: light ? (light.on ? String(light.effect) : "off") : null,
       };
     });
   }
