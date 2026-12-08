@@ -49,3 +49,59 @@ read/write on this unit. The USB capture shows writes for
 additional magnetic columns (including sub-ops 2–7 and 9) but no `0xE5` reads
 for them. Rapid Trigger, lighting, remapping, profiles, macros, and wireless
 remain out of scope until their commands are implemented and confirmed.
+
+## Attack Shark K85 (YC3121/YC500)
+
+The K85 is a second Attack Shark protocol family in this package. On the
+reference unit it enumerated as `3151:4015` with the vendor collection
+`FFFF:0002` (64-byte feature reports, report id 0) and answered GET_INFOR
+(`0x8F`) with internal model id `1466` (`0x05BA`) and USB version `0x0201`.
+The vendor's Attack Shark Driver v4 bundle maps id 1466 to the K85
+(`yc3121_sg8948_dm_hall`), so the internal id, not the USB product id, is what
+the HID client verifies. The same bundle also lists a newer K85 entry with id
+2552 on the RY5088 command set; that is a different firmware family and is not
+claimed here.
+
+The K85 command set comes from the YC3121 base class in the vendor bundle:
+GET_VERSION `0x80`, GET/SET_PROFILE `0x85`/`0x05`, GET_KEYMAP `0x89`,
+GET_LEDPARAM `0x87`, GET_SLEDPARAM `0x88`, GET_DEBOUNCE `0x91`,
+GET_SLEEPTIME `0x92`, GET_MULTI_MAGNETISM `0xE5` / SET `0x65`, and
+GET/SET_KEY_MAGNETISM_MODE `0x9D`/`0x1D`. Each request carries the one's
+complement checksum of bytes 0-6 in byte 7.
+
+Magnetic values are one byte per key, not the little-endian u16 pairs the R82
+HE uses. Travel and rapid-trigger values decode as `(raw + 1) / 10` mm, and the
+dead zone as `(40 - (raw + 1)) / 10` mm. Read-only requests on the reference unit
+returned 0.5 mm travel (raw 4), 0.3 mm dead zone (raw 36), and a 120 s / 1680 s
+sleep profile. A single-slot `0x65` write with commit, followed by a read-back,
+is implemented for travel, lift, rapid-trigger press/release and dead zone. The
+client also reads the active profile, the 128-slot keymap, lighting, debounce,
+sleep, the magnetism mode and the per-key calibration values and maximums, and
+can start or stop the two-point calibration sequence.
+
+Whole-column writes use the three-page form of `0x65` (page flag set, 56 values
+per page, commit only on the last page) and are verified by reading the column
+back. Main key lighting is written with `0x07`; this command puts its checksum
+at byte 8, and the K85 has no side-lighting command to implement. Macro slots
+are read with `0x8B` (four 64-byte pages) and written with `0x16` in 56-byte
+chunks, then verified by reading the slot back.
+
+Profile names are not implemented because no onboard name command exists in
+the YC3121 vendor code: the official application stores configuration names in
+its host database, and the keyboard only exposes a numeric profile slot. The
+same applies to per-profile lighting presets that live on the host.
+
+On the reference unit, same-value writes were accepted and read back unchanged
+for the main lighting, the full travel column and macro slot 0. Calibration
+reads were exercised; a calibration start was not run because it requires the
+user to press every key to its minimum and maximum.
+
+### Cross-check with OpenRGB
+
+OpenRGB's `RoyuanKeyboardController` registers the same `3151:4015` USB ID
+(as "Attack Shark K86 (USB Cable)") on the legacy ROYUAN profile. That profile
+uses the same `0x07`/`0x87` LED frames, a five-level brightness range (0-4) and
+six speeds (0-5), which matches the values observed on this K85. OpenRGB's
+legacy effect table also matches the K85's `LightList`, and the custom-colour
+slot is effect `0x42` (66). The K85 key layout follows the vendor's
+`Common82_SG9000` definition: 82 keys plus a three-action knob.

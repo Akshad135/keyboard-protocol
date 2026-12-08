@@ -47,7 +47,10 @@ class FakeR82 {
 test("the exact R82 HE configuration interface is registered and named after identity confirmation", async () => {
   const fake = new FakeR82();
   assert.equal(AttackSharkR82HEKeyboardHidClient.isSupported(fake.hid), true);
-  assert.deepEqual(ATTACK_SHARK_HID_FILTERS, [{ vendorId: 0x3151, productId: 0x502d, usagePage: 0xffff, usage: 2 }]);
+  assert.deepEqual(ATTACK_SHARK_HID_FILTERS, [
+    { vendorId: 0x3151, productId: 0x502d, usagePage: 0xffff, usage: 2 },
+    { vendorId: 0x3151, productId: 0x4015, usagePage: 0xffff, usage: 2 },
+  ]);
   assert.ok(SUPPORTED_HID_FILTERS.some((filter) => filter.vendorId === 0x3151 && filter.productId === 0x502d));
   const client = createSupportedClient(fake.hid);
   assert.ok(client instanceof AttackSharkR82HEKeyboardHidClient);

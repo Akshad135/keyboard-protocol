@@ -11,6 +11,7 @@ import { GloriousKeyboardHidClient } from "./glorious/hid.ts";
 import { ViaHidClient } from "./via/hid.ts";
 import { MchoseKeyboardHidClient } from "./mchose/hid.ts";
 import { AttackSharkR82HEKeyboardHidClient } from "./attackshark/hid.ts";
+import { AttackSharkK85KeyboardHidClient } from "./attackshark/k85-hid.ts";
 import { AulaKeyboardHidClient } from "./aula/hid.ts";
 
 import { RedragonM484HidClient } from "./redragon/hid.ts";
@@ -28,6 +29,7 @@ export type SupportedClient =
   | MchoseKeyboardHidClient
   | RedragonM484HidClient
   | AttackSharkR82HEKeyboardHidClient
+  | AttackSharkK85KeyboardHidClient
   | AulaKeyboardHidClient
   | GloriousKeyboardHidClient
   | ViaHidClient;
@@ -51,7 +53,14 @@ export const DEVICE_DRIVERS: readonly DeviceDriver[] = [
   { brand: "ATK", supports: (device) => AtkKeyboardHidClient.isSupported(device), create: (device) => new AtkKeyboardHidClient(device), score: () => 6 },
   { brand: "MCHOSE", supports: (device) => MchoseKeyboardHidClient.isSupported(device), create: (device) => new MchoseKeyboardHidClient(device), score: () => 6 },
   { brand: "Redragon", supports: (device) => RedragonM484HidClient.isCandidate(device), create: (device) => new RedragonM484HidClient(device), score: () => 6 },
-  { brand: "Attack Shark", supports: (device) => AttackSharkR82HEKeyboardHidClient.isSupported(device), create: (device) => new AttackSharkR82HEKeyboardHidClient(device), score: () => 6 },
+  {
+    brand: "Attack Shark",
+    supports: (device) => AttackSharkR82HEKeyboardHidClient.isSupported(device) || AttackSharkK85KeyboardHidClient.isSupported(device),
+    create: (device) => AttackSharkR82HEKeyboardHidClient.isSupported(device)
+      ? new AttackSharkR82HEKeyboardHidClient(device)
+      : AttackSharkK85KeyboardHidClient.isSupported(device) ? new AttackSharkK85KeyboardHidClient(device) : null,
+    score: () => 6,
+  },
   { brand: "AULA", supports: (device) => AulaKeyboardHidClient.isSupported(device), create: (device) => new AulaKeyboardHidClient(device), score: () => 6 },
   // Ahead of VIA: the GMMK Eternal's stock firmware uses QMK's raw HID page.
   { brand: "Glorious", supports: (device) => GloriousKeyboardHidClient.isSupported(device), create: (device) => new GloriousKeyboardHidClient(device), score: () => 6 },

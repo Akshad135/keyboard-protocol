@@ -53,10 +53,13 @@ import {
   MCHOSE_PRODUCTS,
 } from "@openmouse/keyboard-protocol/mchose";
 import {
+  ATTACK_SHARK_K85_PRODUCT_ID,
   ATTACK_SHARK_R82_HE_CONFIG_USAGE,
   ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
   ATTACK_SHARK_R82_HE_PRODUCT_ID,
   ATTACK_SHARK_VENDOR_ID,
+  ATTACK_SHARK_YC_CONFIG_USAGE,
+  ATTACK_SHARK_YC_CONFIG_USAGE_PAGE,
 } from "../attackshark/index.ts";
 import {
   AULA_CONFIG_USAGE,
@@ -194,12 +197,17 @@ export const MCHOSE_HID_FILTERS: HIDDeviceFilter[] = MCHOSE_PRODUCTS.map(({ vend
   usage: MCHOSE_CONFIG_USAGE,
 }));
 
-/** Only the documented Attack Shark R82 HE PID and configuration collection. */
+/** Attack Shark configuration collection: the R82 HE and the K85. */
 export const ATTACK_SHARK_HID_FILTERS: HIDDeviceFilter[] = [{
   vendorId: ATTACK_SHARK_VENDOR_ID,
   productId: ATTACK_SHARK_R82_HE_PRODUCT_ID,
   usagePage: ATTACK_SHARK_R82_HE_CONFIG_USAGE_PAGE,
   usage: ATTACK_SHARK_R82_HE_CONFIG_USAGE,
+}, {
+  vendorId: ATTACK_SHARK_VENDOR_ID,
+  productId: ATTACK_SHARK_K85_PRODUCT_ID,
+  usagePage: ATTACK_SHARK_YC_CONFIG_USAGE_PAGE,
+  usage: ATTACK_SHARK_YC_CONFIG_USAGE,
 }];
 /** @deprecated Use ATTACK_SHARK_HID_FILTERS. */
 export const RY5088_HID_FILTERS = ATTACK_SHARK_HID_FILTERS;
