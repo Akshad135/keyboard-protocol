@@ -611,8 +611,8 @@ export class WuqueHidClient {
 
   /** `[2,5,2,rate]` polling-rate write. True when the board acknowledged. */
   async setPollingRate(hz: number): Promise<number> {
-    const name = (Object.keys(WUQUE_REPORT_RATE) as (keyof typeof WUQUE_REPORT_RATE)[]).find((key) => wuqueRateHz(key) === hz);
-    if (!name) throw new RangeError(`This keyboard can't be set to ${hz} Hz.`);
+    const name = (await this.readReportRates()).find((key) => wuqueRateHz(key) === hz) as keyof typeof WUQUE_REPORT_RATE | undefined;
+    if (!name || !(name in WUQUE_REPORT_RATE)) throw new RangeError(`This keyboard can't be set to ${hz} Hz.`);
     if (!(await this.writeReportRate(name))) throw new Error("The keyboard did not accept the polling rate.");
     const confirmed = wuqueRateHz(await this.readReportRate());
     if (confirmed !== hz) throw new Error(`The keyboard still reports ${confirmed ?? "no"} Hz.`);
