@@ -346,6 +346,27 @@ test("AulaKeyboardHidClient reads full HERO 68 XS status and recovers from a dro
   assert.equal(status.aula?.mainLighting?.mode, 17);
   assert.equal(status.aula?.sideLighting?.mode, 1);
   assert.equal(status.aula?.verified, true);
+  assert.equal(status.pollingRateHz, 1000);
+  assert.deepEqual(status.supportedPollingRates, [125, 250, 500, 1000, 2000, 4000, 8000]);
+  assert.equal(status.brightness?.max, 20);
+  assert.equal(status.brightness?.value, status.aula?.mainLighting?.brightness);
+  assert.equal(status.lightingEffect, "17");
+  assert.equal(status.lightingEffects?.some((effect) => effect.label === "Custom"), false);
+  await client.close();
+});
+
+test("AulaKeyboardHidClient sets brightness and effect while keeping the other lighting values", async () => {
+  const { hid } = createFakeAulaDevice();
+  const client = new AulaKeyboardHidClient(hid);
+  const before = (await client.readStatus()).aula?.mainLighting;
+  assert.equal(await client.setBrightness(7), 7);
+  await client.setLightingEffect("2");
+  const after = (await client.readStatus()).aula?.mainLighting;
+  assert.equal(after?.brightness, 7);
+  assert.equal(after?.mode, 2);
+  assert.equal(after?.speed, before?.speed);
+  await assert.rejects(() => client.setBrightness(21), RangeError);
+  await assert.rejects(() => client.setLightingEffect("19"), RangeError);
   await client.close();
 });
 

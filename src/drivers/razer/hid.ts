@@ -1,6 +1,9 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
   RAZER_KEYBOARD_PRODUCTS,
+  RAZER_LIGHTING_EFFECTS,
+  RAZER_POLLING_RATE_EXTENDED,
+  RAZER_POLLING_RATE_STANDARD,
   RAZER_CUSTOM_MATRIX_SUPPORT,
   RAZER_GAME_MODE_LED_SUPPORT,
   RAZER_FIRMWARE_ALL_KEYS,
@@ -295,6 +298,12 @@ export class RazerKeyboardHidClient {
     });
   }
 
+  async setLightingEffect(id: string): Promise<void> {
+    const preset = RAZER_LIGHTING_EFFECTS.find((entry) => entry.id === id);
+    if (!preset) throw new RangeError(`Unknown Razer lighting effect "${id}".`);
+    await this.setMatrixEffect(preset.effect);
+  }
+
   /** Write physical matrix coordinates, not USB key usages; OpenRazer uses inclusive columns. */
   async setCustomMatrixRow(row: number, startColumn: number, colors: readonly (readonly [number, number, number])[]): Promise<void> {
     return this.serialized(async () => {
@@ -448,6 +457,13 @@ export class RazerKeyboardHidClient {
         profileCount: null,
         profileNames: [],
         razer,
+        pollingRateHz: razer.pollingRateHz,
+        supportedPollingRates: polling
+          ? [...(polling.style === "extended" ? RAZER_POLLING_RATE_EXTENDED : RAZER_POLLING_RATE_STANDARD).keys()].sort((a, b) => a - b)
+          : [],
+        brightness: razer.brightness === null ? null : { value: razer.brightness, min: 0, max: 255 },
+        lightingEffects: RAZER_LIGHTING_EFFECTS.map(({ id, label }) => ({ id, label })),
+        lightingEffect: null,
       };
     });
   }

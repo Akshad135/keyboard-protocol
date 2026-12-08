@@ -1,6 +1,9 @@
 import type { KeyboardStatus } from "../keyboard-types.ts";
 import {
   AULA_COMMAND,
+  AULA_MAIN_LIGHTING_MAX_BRIGHTNESS,
+  AULA_MAIN_LIGHTING_MODES,
+  AULA_POLLING_RATES,
   AULA_CONFIG_USAGE,
   AULA_CONFIG_USAGE_PAGE,
   AULA_HERO_68_XS_KEYS,
@@ -70,6 +73,12 @@ function hasConfigCollection(collections: readonly HIDCollectionInfo[]): boolean
  * WebHID client for AULA Bytech V3 / Wireless8K keyboards (currently the
  * AULA HERO 68 XS via its 8K wireless receiver, USB 372E:106C).
  */
+
+const AULA_CUSTOM_MODE = AULA_MAIN_LIGHTING_MODES.indexOf("Custom");
+const AULA_MAIN_LIGHTING_EFFECTS = AULA_MAIN_LIGHTING_MODES
+  .map((label, mode) => ({ id: String(mode), label }))
+  .filter((effect) => Number(effect.id) !== AULA_CUSTOM_MODE);
+
 export class AulaKeyboardHidClient {
   readonly device: HIDDevice;
   private queue: Promise<unknown> = Promise.resolve();
@@ -253,6 +262,13 @@ export class AulaKeyboardHidClient {
         profileCount,
         profileNames: Array.from({ length: profileCount }, () => null),
         aula: state,
+        pollingRateHz,
+        supportedPollingRates: [...AULA_POLLING_RATES],
+        brightness: state.mainLighting
+          ? { value: state.mainLighting.brightness, min: 0, max: AULA_MAIN_LIGHTING_MAX_BRIGHTNESS }
+          : null,
+        lightingEffects: state.mainLighting ? AULA_MAIN_LIGHTING_EFFECTS : [],
+        lightingEffect: state.mainLighting && state.mainLighting.mode !== AULA_CUSTOM_MODE ? String(state.mainLighting.mode) : null,
         ui: {
           family: "aula-wireless8k",
           settingsReady: false,
@@ -318,6 +334,34 @@ export class AulaKeyboardHidClient {
         throw new Error(`AULA ${zone} lighting mode write did not persist (expected ${state.mode}, read ${actual.mode}).`);
       }
       return actual;
+    });
+  }
+
+  async setBrightness(value: number): Promise<number> {
+    if (!Number.isInteger(value) || value < 0 || value > AULA_MAIN_LIGHTING_MAX_BRIGHTNESS) {
+      throw new RangeError(`AULA brightness must be a whole number from 0 to ${AULA_MAIN_LIGHTING_MAX_BRIGHTNESS}.`);
+    }
+    const main = await this.readMainLighting();
+    const actual = await this.setLighting("main", { ...main, brightness: value });
+    if (actual.brightness !== value) {
+      throw new Error(`AULA brightness write did not persist (expected ${value}, read ${actual.brightness}).`);
+    }
+    return actual.brightness;
+  }
+
+  async setLightingEffect(id: string): Promise<void> {
+    if (!AULA_MAIN_LIGHTING_EFFECTS.some((effect) => effect.id === id)) {
+      throw new RangeError(`Unknown AULA lighting effect "${id}".`);
+    }
+    const main = await this.readMainLighting();
+    await this.setLighting("main", { ...main, mode: Number(id) });
+  }
+
+  private async readMainLighting(): Promise<AulaLightingState> {
+    return this.run(async () => {
+      const reply = await this.exchange({ cmd: AULA_COMMAND.readParam, param: AULA_PARAM.mainLighting });
+      if (reply.len < 7) throw new Error("The AULA keyboard did not report its main lighting.");
+      return decodeAulaLighting(reply.payload);
     });
   }
 

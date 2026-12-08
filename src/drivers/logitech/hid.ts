@@ -1840,6 +1840,9 @@ export class LogitechKeyboardHidClient {
         profileCount: null,
         profileNames: [],
         logitech: state,
+        pollingRateHz: polling.hz,
+        supportedPollingRates: polling.supported,
+        brightness: brightness ? { value: brightness.value, min: brightness.min, max: brightness.max } : null,
       };
     });
   }

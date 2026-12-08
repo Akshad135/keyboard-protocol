@@ -64,6 +64,24 @@ export interface KeyboardUiHints {
 
 export type KeyboardConnectionType = "Wired" | "Wireless" | "Unknown";
 
+export interface KeyboardBrightness {
+  value: number;
+  min: number;
+  max: number;
+}
+
+export interface KeyboardLightingEffect {
+  id: string;
+  label: string;
+}
+
+export interface KeyboardCommonControls {
+  setPollingRate?(hz: number): Promise<number>;
+  setBrightness?(value: number): Promise<number>;
+  setLightingEffect?(id: string): Promise<void>;
+  setActiveProfile?(slot: number): Promise<number>;
+}
+
 /** Decoded actuation for the active profile (0x27) plus global settings (0x33). */
 export interface WootingAnalogProfileFull {
   /** Raw actuation from the 0x27 nested field 1 (`16384 + mm * 4096`). */
@@ -227,6 +245,11 @@ export interface KeyboardStatus {
   profileCount: number | null;
   /** Profile names by slot; null entries are slots the board would not name. */
   profileNames: readonly (string | null)[];
+  pollingRateHz?: number | null;
+  supportedPollingRates?: readonly number[];
+  brightness?: KeyboardBrightness | null;
+  lightingEffects?: readonly KeyboardLightingEffect[];
+  lightingEffect?: string | null;
   /** Actuation + global settings (0x27 + 0x33), when the board answers. */
   analogProfile?: WootingAnalogProfileFull | null;
   /** Per-key actuation overrides for one slot (0x31). */

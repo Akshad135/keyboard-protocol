@@ -120,6 +120,21 @@ test("the Razer client discovers the transaction id and reads identity, polling 
   assert.equal(status.razer?.brightness, 200);
   assert.equal(status.razer?.pollingStyle, "standard");
   assert.equal(status.razer?.brightnessStyle, "extended");
+  assert.equal(status.pollingRateHz, 1000);
+  assert.deepEqual(status.supportedPollingRates, [125, 500, 1000]);
+  assert.deepEqual(status.brightness, { value: 200, min: 0, max: 255 });
+  assert.equal(status.lightingEffects?.[0]?.id, "off");
+  assert.equal(status.lightingEffect, null);
+  await client.close();
+});
+
+test("setLightingEffect applies a preset by id and rejects unknown ids", async () => {
+  const device = new FakeRazerKeyboard();
+  const client = new RazerKeyboardHidClient(device as unknown as HIDDevice);
+  await client.setLightingEffect("static");
+  const effect = device.writes.find((entry) => entry.commandClass === 0x0f && entry.commandId === 0x02);
+  assert.deepEqual(effect?.args.slice(0, 9), [0x01, 0x05, 0x01, 0x00, 0x00, 0x01, 0xff, 0xff, 0xff]);
+  await assert.rejects(() => client.setLightingEffect("disco"), RangeError);
   await client.close();
 });
 
