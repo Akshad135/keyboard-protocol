@@ -1,6 +1,9 @@
-import type { KeyboardStatus } from "../keyboard-types.ts";
+import type { KeyboardLightingEffect, KeyboardStatus } from "../keyboard-types.ts";
 import {
+  HOLTEK_BRIGHTNESS_MAX,
+  HOLTEK_BRIGHTNESS_MIN,
   HOLTEK_CONFIG_USAGE,
+  HOLTEK_LED_EFFECTS,
   HOLTEK_CONFIG_USAGE_PAGE,
   HOLTEK_PRODUCTS,
   HOLTEK_REPORT_ID,
@@ -31,6 +34,8 @@ function findCollection(
   }
   return null;
 }
+
+const HOLTEK_LIGHTING_EFFECTS: readonly KeyboardLightingEffect[] = HOLTEK_LED_EFFECTS.map(({ id, name }) => ({ id: String(id), label: name }));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -132,8 +137,47 @@ export class HoltekKeyboardHidClient {
       activeProfile: state.profile,
       profileCount: this.product.profiles,
       profileNames: Array.from({ length: this.product.profiles }, (_, i) => `Profile ${i + 1}`),
+      brightness: { value: state.led.brightness, min: HOLTEK_BRIGHTNESS_MIN, max: HOLTEK_BRIGHTNESS_MAX },
+      lightingEffects: HOLTEK_LIGHTING_EFFECTS,
+      lightingEffect: HOLTEK_LIGHTING_EFFECTS.some((effect) => effect.id === String(state.led.effect)) ? String(state.led.effect) : null,
       holtek: state,
     };
+  }
+
+  async setActiveProfile(slot: number): Promise<number> {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= this.product.profiles) {
+      throw new RangeError(`Holtek profile must be 0-${this.product.profiles - 1}.`);
+    }
+    return this.enqueue(async () => {
+      await this.writeFeature(holtekSetProfileCommand(slot));
+      const actual = parseHoltekProfileResponse(await this.queryFeature(holtekReadProfileCommand()));
+      if (actual !== slot) throw new Error(`Holtek profile switch did not persist (expected ${slot}, read ${actual}).`);
+      return actual;
+    });
+  }
+
+  async setBrightness(value: number): Promise<number> {
+    if (!Number.isInteger(value) || value < HOLTEK_BRIGHTNESS_MIN || value > HOLTEK_BRIGHTNESS_MAX) {
+      throw new RangeError(`Holtek brightness must be ${HOLTEK_BRIGHTNESS_MIN}-${HOLTEK_BRIGHTNESS_MAX}.`);
+    }
+    return (await this.updateLed((led) => ({ ...led, brightness: value }))).brightness;
+  }
+
+  async setLightingEffect(id: string): Promise<void> {
+    if (!HOLTEK_LIGHTING_EFFECTS.some((effect) => effect.id === id)) throw new RangeError(`Unknown Holtek lighting effect "${id}".`);
+    await this.updateLed((led) => ({ ...led, effect: Number(id) }));
+  }
+
+  private updateLed(change: (led: HoltekLedSettings) => HoltekLedSettings): Promise<HoltekLedSettings> {
+    return this.enqueue(async () => {
+      const next = change(parseHoltekLedResponse(await this.queryFeature(holtekReadLedCommand())));
+      await this.writeFeature(holtekSetLedCommand(next));
+      const actual = parseHoltekLedResponse(await this.queryFeature(holtekReadLedCommand()));
+      if (actual.effect !== next.effect || actual.brightness !== next.brightness) {
+        throw new Error("Holtek lighting write did not persist.");
+      }
+      return actual;
+    });
   }
 
   async setProfile(profileIndex: number): Promise<void> {

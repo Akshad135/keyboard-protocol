@@ -81,3 +81,32 @@ test("HoltekKeyboardHidClient reads status, retries mismatched echo, and writes 
   await client.factoryReset();
   assert.deepEqual(device.sent.at(-1)?.data, [HOLTEK_CMD.SET_RECOVERY, 0xff, 0x1f, 0, 0, 0x55, 0xaa, 0]);
 });
+
+test("shared profile, brightness and effect controls verify the read-back and keep other LED fields", async () => {
+  const device = fakeHidDevice();
+  const led = (effect: number, brightness: number) => Uint8Array.from([HOLTEK_CMD.GET_LED, effect, brightness, 0x05, 0x00, 0x01, 0xc4, 0x3c]);
+  device.replyQueue.push(
+    Uint8Array.from([HOLTEK_CMD.GET_FW_VERSION, 0x06, 0x05, 0x00, 0, 0, 0, 0]),
+    Uint8Array.from([HOLTEK_CMD.GET_PROFILE, 0x00, 0, 0, 0, 0, 0, 0]),
+    led(6, 24),
+  );
+  const client = new HoltekKeyboardHidClient(device, async () => {});
+  const status = await client.readStatus();
+  assert.deepEqual(status.brightness, { value: 24, min: 0, max: 60 });
+  assert.equal(status.lightingEffect, "6");
+  assert.deepEqual(status.lightingEffects?.[6], { id: "6", label: "Wave" });
+
+  device.replyQueue.push(Uint8Array.from([HOLTEK_CMD.GET_PROFILE, 0x02, 0, 0, 0, 0, 0, 0]));
+  assert.equal(await client.setActiveProfile(2), 2);
+
+  device.replyQueue.push(led(6, 24), led(6, 40));
+  assert.equal(await client.setBrightness(40), 40);
+  assert.deepEqual(device.sent.filter((frame) => frame.data[0] === HOLTEK_CMD.SET_LED).at(-1)?.data, [HOLTEK_CMD.SET_LED, 6, 40, 5, 0, 1, 0xc4, 0x3c]);
+
+  device.replyQueue.push(led(6, 40), led(6, 40));
+  await assert.rejects(client.setLightingEffect("2"), /did not persist/);
+
+  await assert.rejects(client.setBrightness(61), /brightness must be 0-60/);
+  await assert.rejects(client.setLightingEffect("12"), /Unknown Holtek lighting effect/);
+  await assert.rejects(client.setActiveProfile(4), /profile must be 0-3/);
+});
